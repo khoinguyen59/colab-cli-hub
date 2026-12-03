@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+config.json
+*.key
+*.pem
+*.db
+profiles/
+acc*.json
