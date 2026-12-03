@@ -30,6 +30,12 @@ class TestColabHubPublic(unittest.TestCase):
         a3 = parser.parse_args(["new", "-s", "j1", "-g", "L4", "--json"])
         self.assertTrue(a1.json and a2.json and a3.json)
 
+        # Verify `colab login` works with zero arguments (interactive prompt)
+        a_login = parser.parse_args(["login"])
+        self.assertEqual(a_login.command, "login")
+        self.assertIsNone(a_login.key_arg)
+        self.assertIsNone(a_login.key)
+
     def test_mcp_initialize_and_tools_list(self) -> None:
         init_resp = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertIsNotNone(init_resp)

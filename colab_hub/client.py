@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+DEFAULT_BROKER_URL = "https://colab-hub.tailc686ef.ts.net"
 CONFIG_DIR = Path.home() / ".colab-hub"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MAX_INLINE_BYTES = 50 * 1024 * 1024  # 50 MB via Broker proxy
@@ -39,9 +40,11 @@ def load_saved_config() -> dict[str, str]:
     return {}
 
 
-def save_config(url: str, key: str) -> Path:
+def save_config(key: str, url: str | None = None) -> Path:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {"url": url.strip().rstrip("/"), "key": key.strip()}
+    payload: dict[str, str] = {"key": key.strip()}
+    if url and url.strip().rstrip("/") != DEFAULT_BROKER_URL:
+        payload["url"] = url.strip().rstrip("/")
     CONFIG_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     try:
         os.chmod(CONFIG_FILE, stat.S_IRUSR | stat.S_IWUSR)
@@ -62,18 +65,17 @@ class ColabHubClient:
 
     def __init__(self, base_url: str | None = None, api_key: str | None = None) -> None:
         saved = load_saved_config()
-        resolved_url = (base_url or os.environ.get("COLAB_HUB_URL") or saved.get("url") or "").strip().rstrip("/")
+        resolved_url = (
+            base_url
+            or os.environ.get("COLAB_HUB_URL")
+            or saved.get("url")
+            or DEFAULT_BROKER_URL
+        ).strip().rstrip("/")
         resolved_key = (api_key or os.environ.get("COLAB_HUB_KEY") or saved.get("key") or "").strip()
 
-        if not resolved_url:
-            raise ColabHubError(
-                "Chưa cấu hình URL Broker. Hãy chạy: colab login --url <URL> --key <API_KEY> "
-                "(hoặc đặt biến môi trường COLAB_HUB_URL và COLAB_HUB_KEY)."
-            )
         if not resolved_key:
             raise ColabHubError(
-                "Chưa cấu hình API Key. Hãy chạy: colab login --url <URL> --key <API_KEY> "
-                "(hoặc đặt biến môi trường COLAB_HUB_KEY)."
+                "Chưa đăng nhập. Hãy chạy lệnh `colab login` rồi nhập API Key (hoặc đặt biến môi trường COLAB_HUB_KEY)."
             )
         self.base_url = resolved_url
         self.api_key = resolved_key

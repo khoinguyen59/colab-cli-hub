@@ -12,11 +12,7 @@ Use the `colab` CLI (or `colab-mcp` tools) to run remote GPU/TPU jobs cleanly an
    ```bash
    colab status --json
    ```
-   If not logged in, ask the user to run:
-   ```bash
-   colab login --url <BROKER_URL> --key <API_KEY>
-   ```
-   (Never guess or hardcode credentials.)
+   If not logged in, ask the user to run `colab login` in their local terminal and enter their API Key (never ask the user to paste the API key in chat; no Broker URL is needed — it is preconfigured).
 
 ## Standard GPU Lifecycle
 1. **Allocate GPU** (prefer `L4` or `T4` for medium jobs; `G4` (~96 GB VRAM) or `A100` for heavy training):

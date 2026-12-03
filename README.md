@@ -12,7 +12,7 @@
 
 ### Yêu cầu
 - Python `>= 3.10` (Windows, macOS hoặc Linux).
-- Một **Broker URL** và **API Key (`ck_live_...`)** do quản trị viên cấp.
+- Một **API Key (`ck_live_...`)** do quản trị viên cấp.
 
 ### Cài đặt trực tiếp từ GitHub
 ```bash
@@ -26,18 +26,15 @@ cd colab-cli-hub
 pip install -e .
 ```
 
-### Đăng nhập 1 lần
+### Đăng nhập 1 lần (chỉ cần nhập API Key)
+Gõ lệnh sau rồi nhấn **Enter**, hệ thống sẽ hiện dòng hỏi riêng `Nhập API Key:` (ẩn ký tự để bảo mật) — dán key vào và nhấn **Enter** là dùng được ngay:
 ```bash
-colab login --url https://<BROKER_URL> --key ck_live_xxxxxxxxxxxxxxxx
+colab login
 ```
 
-Thông tin đăng nhập được lưu cục bộ tại `~/.colab-hub/config.json` (quyền chỉ chủ tài khoản đọc). Ngoài ra bạn có thể cấu hình qua biến môi trường (rất tiện cho CI/CD hoặc AI Agent):
-```bash
-export COLAB_HUB_URL="https://<BROKER_URL>"
-export COLAB_HUB_KEY="ck_live_xxxxxxxxxxxxxxxx"
-```
+Thông tin đăng nhập được lưu cục bộ tại `~/.colab-hub/config.json` (quyền chỉ chủ tài khoản đọc). Dùng được ngay toàn bộ các lệnh bên dưới y hệt `google-colab-cli`.
 
-*(Trên Windows PowerShell: `$env:COLAB_HUB_URL="..."; $env:COLAB_HUB_KEY="..."`)*
+*(Tùy chọn cho CI/CD hoặc script tự động: có thể đặt biến môi trường `COLAB_HUB_KEY="ck_live_..."`.)*
 
 ---
 
@@ -160,31 +157,28 @@ colab stop -s train1
 Bạn có **2 cách** để AI Agent tự động thuê GPU, đẩy code train, theo dõi log và tải kết quả:
 
 ### Cách 1: Dùng Skill / Hướng dẫn sẵn (`SKILL.md` + `AGENTS.md`) — khuyên dùng nhất
-1. Cài package và đăng nhập 1 lần:
+1. Cài package và đăng nhập 1 lần ngoài terminal:
    ```bash
    pip install git+https://github.com/khoinguyen59/colab-cli-hub.git
-   colab login --url https://<BROKER_URL> --key ck_live_xxxx
+   colab login
    ```
+   *(Nhấn Enter → dán API Key → nhấn Enter.)*
 2. Copy file [`SKILL.md`](./SKILL.md) vào thư mục skills của Agent (hoặc nhắc Agent đọc `SKILL.md` trong repo này).
 3. Từ đó bạn chỉ cần ra lệnh tự nhiên cho Agent, ví dụ:
    > *"Hãy thuê 1 GPU L4 trên Colab bằng `colab`, tải dataset từ link Drive này, chạy `train.py` dưới nền, theo dõi đến khi xong rồi kéo `metrics.json` và `best.pt` về, cuối cùng nhớ `colab stop`."*
 
 ### Cách 2: Gắn MCP Server (`colab-mcp`)
-Thêm cấu hình sau vào file cấu hình MCP của Agent (Cursor / Claude Desktop / Claude Code / Antigravity):
+Nếu đã chạy `colab login` trước đó, chỉ cần cấu hình gọn đúng 1 dòng lệnh:
 ```json
 {
   "mcpServers": {
     "colab-hub": {
-      "command": "colab-mcp",
-      "env": {
-        "COLAB_HUB_URL": "https://<BROKER_URL>",
-        "COLAB_HUB_KEY": "ck_live_xxxxxxxxxxxxxxxx"
-      }
+      "command": "colab-mcp"
     }
   }
 }
 ```
-*(Nếu đã chạy `colab login` trước đó thì có thể bỏ trống phần `env`, `colab-mcp` sẽ tự đọc `~/.colab-hub/config.json`.)*
+*(Hoặc truyền trực tiếp `COLAB_HUB_KEY` qua `env` nếu chưa chạy `colab login`.)*
 
 Danh sách các MCP tools được cung cấp:
 - `colab_status` — xem hạn mức CU & quyền GPU
@@ -202,7 +196,7 @@ Danh sách các MCP tools được cung cấp:
 
 | Lỗi | Nguyên nhân & Cách xử lý |
 | :--- | :--- |
-| `HTTP 401: API Key không hợp lệ` | Kiểm tra lại key và chạy lại `colab login --url ... --key ...`. |
+| `HTTP 401: API Key không hợp lệ` | Kiểm tra lại key và chạy lại `colab login` để nhập key mới. |
 | `HTTP 403: API Key đã dùng hết hạn mức CU` | Key đã đạt trần CU do quản trị viên đặt. Liên hệ quản trị viên để nâng hạn mức. |
 | `HTTP 403: không được phép dùng '<GPU>'` | Chạy `colab status` để xem danh sách GPU được cấp phép cho key của bạn. |
 | `HTTP 429: Đã đạt giới hạn phiên đồng thời` | Chạy `colab list` và tắt bớt phiên cũ bằng `colab stop -s <tên>` trước khi mở mới. |

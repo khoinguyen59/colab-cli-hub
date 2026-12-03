@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from colab_hub import __version__
-from colab_hub.client import ColabHubClient, ColabHubError, clear_config, save_config
+from colab_hub.client import ColabHubClient, ColabHubError, DEFAULT_BROKER_URL, clear_config, save_config
 
 
 def _print_json(obj: Any) -> None:
@@ -26,20 +27,31 @@ def _fmt_size(num: int) -> str:
 
 
 def cmd_login(args: argparse.Namespace) -> int:
-    url = args.url.strip().rstrip("/")
-    key = args.key.strip()
+    url = (args.url or DEFAULT_BROKER_URL).strip().rstrip("/")
+    key = (args.key or getattr(args, "key_arg", None) or "").strip()
+    if not key:
+        if sys.stdin.isatty():
+            try:
+                key = getpass.getpass("Nhập API Key: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                raise ColabHubError("Đã hủy đăng nhập.")
+        else:
+            key = sys.stdin.read().strip()
+    if not key:
+        raise ColabHubError("API Key không được để trống.")
+
     client = ColabHubClient(base_url=url, api_key=key)
     info = client.me()
-    cfg_path = save_config(url, key)
+    cfg_path = save_config(key, url=url)
     if args.json:
         _print_json({"ok": True, "config_file": str(cfg_path), **info})
         return 0
     k = info.get("key") or {}
     lim = f"{k['cu_limit']:.2f} CU" if k.get("cu_limit") is not None else "Không giới hạn"
-    print(f"Đăng nhập thành công! Cấu hình đã lưu tại: {cfg_path}")
-    print(f"  Key:          {k.get('name')} ({k.get('key_id')})")
-    print(f"  CU đã dùng:   {float(k.get('cu_used') or 0):.2f} / {lim}")
-    print(f"  GPU cho phép: {', '.join(k.get('allowed_gpus') or [])}")
+    print(f"Đăng nhập thành công! Đã lưu cấu hình tại: {cfg_path}")
+    print(f"  Key:                {k.get('name')} ({k.get('key_id')})")
+    print(f"  CU đã dùng:         {float(k.get('cu_used') or 0):.2f} / {lim}")
+    print(f"  GPU cho phép:       {', '.join(k.get('allowed_gpus') or [])}")
     print(f"  Giới hạn song song: {k.get('max_concurrent')} phiên")
     return 0
 
@@ -225,9 +237,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_login = sub.add_parser("login", help="Đăng nhập bằng URL Broker & API Key được cấp")
-    p_login.add_argument("--url", required=True, help="URL công khai của Colab Broker (ví dụ: https://...)")
-    p_login.add_argument("--key", required=True, help="API Key được cấp (ví dụ: ck_live_...)")
+    p_login = sub.add_parser("login", help="Đăng nhập bằng API Key (gõ `colab login` rồi nhập Key khi được hỏi)")
+    p_login.add_argument("key_arg", nargs="?", default=None, help="API Key tùy chọn (bỏ trống để nhập ẩn an toàn sau khi nhấn Enter)")
+    p_login.add_argument("--key", default=None, help="API Key (tùy chọn cho script tự động)")
+    p_login.add_argument("--url", default=None, help=argparse.SUPPRESS)
     p_login.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Xuất kết quả dạng JSON chuẩn")
     p_login.set_defaults(func=cmd_login)
 
