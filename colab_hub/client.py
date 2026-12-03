@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import ssl
 import stat
 import urllib.error
 import urllib.parse
@@ -16,6 +17,34 @@ DEFAULT_BROKER_URL = "https://colab-hub.tailc686ef.ts.net"
 CONFIG_DIR = Path.home() / ".colab-hub"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MAX_INLINE_BYTES = 50 * 1024 * 1024  # 50 MB via Broker proxy
+
+# Public Let's Encrypt ISRG Root X2 (valid 2020-2040) so Windows Python without
+# ISRG Root X2 cached in its local ROOT registry store still verifies TLS strictly.
+_ISRG_ROOT_X2_PEM = (
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw\n"
+    "CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg\n"
+    "R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00\n"
+    "MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT\n"
+    "ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw\n"
+    "EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW\n"
+    "+1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9\n"
+    "ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T\n"
+    "AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI\n"
+    "zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW\n"
+    "tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1\n"
+    "/q4AaOeMSQ+2b1tbFfLn\n"
+    "-----END CERTIFICATE-----\n"
+)
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_verify_locations(cadata=_ISRG_ROOT_X2_PEM)
+    except Exception:
+        pass
+    return ctx
 
 
 class ColabHubError(Exception):
@@ -79,6 +108,7 @@ class ColabHubClient:
             )
         self.base_url = resolved_url
         self.api_key = resolved_key
+        self._ssl_ctx = _build_ssl_context()
 
     def _headers(self, content_type: str | None = "application/json") -> dict[str, str]:
         hdr = {
@@ -107,7 +137,7 @@ class ColabHubClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_ctx) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -200,7 +230,7 @@ class ColabHubClient:
         url = f"{self.base_url}/v1/sessions/{qref}/pull?{qs}"
         req = urllib.request.Request(url, headers=self._headers(None), method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=180, context=self._ssl_ctx) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")
@@ -252,7 +282,7 @@ class ColabHubClient:
         for attempt in range(4):
             try:
                 downloaded = 0
-                with urllib.request.urlopen(req, timeout=300) as resp, open(target, "wb") as f:
+                with urllib.request.urlopen(req, timeout=300, context=self._ssl_ctx) as resp, open(target, "wb") as f:
                     while True:
                         chunk = resp.read(1024 * 1024)
                         if not chunk:

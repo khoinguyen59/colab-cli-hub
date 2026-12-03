@@ -211,6 +211,12 @@ def handle_rpc(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     for line in sys.stdin:
         line = line.strip()
         if not line:
