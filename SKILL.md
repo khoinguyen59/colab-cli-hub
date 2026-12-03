@@ -1,71 +1,114 @@
 ---
 name: colab-cli-hub
-description: Run remote GPU/TPU workloads on Google Colab via `colab` CLI or `colab-mcp` using a Broker API Key (no local OAuth JSON or browser needed). Use whenever a task requires remote GPU training, evaluation, inference, or heavy compute.
+description: Run remote GPU/TPU workloads on Google Colab via the `colab` CLI (official `google-colab-cli` syntax) or `colab-mcp` using a Broker API Key. Use whenever a task requires remote GPU training, notebook execution, evaluation, or inference.
 ---
 
-# Colab CLI Hub — AI Agent Operating Skill
+# Colab CLI Hub - AI Agent Operating Skill
 
-Use the `colab` CLI (or `colab-mcp` tools) to run remote GPU/TPU jobs cleanly and safely.
+Use the `colab` CLI (matching official `google-colab-cli` syntax) or `colab-mcp` tools to run remote GPU/TPU jobs cleanly and safely.
 
 ## Prerequisites Check
-1. Always start by checking quota, allowed GPUs, and any existing active sessions:
-   ```bash
-   colab status --json
-   ```
-   If not logged in, ask the user to run `colab login` in their local terminal and enter their API Key (never ask the user to paste the API key in chat; no Broker URL is needed — it is preconfigured).
+Always start by checking quota, allowed GPUs/TPUs, and existing active sessions:
+```bash
+colab status --json
+```
+Or check Compute Units details:
+```bash
+colab usage --json
+```
+If not logged in, ask the user to run `colab login` in their local terminal and enter their API Key (never ask the user to paste the API key in chat; no Broker URL is needed because it is preconfigured).
 
 ## Standard GPU Lifecycle
-1. **Allocate GPU** (prefer `L4` or `T4` for medium jobs; `G4` (~96 GB VRAM) or `A100` for heavy training):
-   ```bash
-   colab new -s <project-job> -g L4 --json
-   ```
-   *Note:* Paid GPUs (`L4`, `G4`, `A100`) may take 60–120 seconds to warm up; do not abort prematurely. If `A100`/`H100` returns `503` (Google capacity shortage), fall back to `G4` or `L4`.
+When only a single session is active, `-s <session>` can be omitted.
 
-2. **Upload code/configs (`<= 50 MB`):**
-   ```bash
-   colab push -s <project-job> ./train.py /content/train.py
-   ```
-   *Rule:* NEVER use `colab push` for datasets `> 50 MB`. Instead download directly inside Colab:
-   - Google Drive public link: `colab run -s <project-job> "pip install -q gdown && gdown --fuzzy '<URL>' -O /content/data.zip"`
-   - HuggingFace Hub: `colab run -s <project-job> "pip install -q huggingface_hub && HF_TOKEN=... hf download ..."`
+### 1. Allocate GPU/TPU
+- `T4` or `L4` for medium jobs (default wait 125s).
+- `G4` (~96 GB VRAM), `A100`, or `H100` for heavy training (default auto-queue wait is **10 minutes / `600s`**, customizable with `--wait fast|normal|long|persist` or `--wait 5m|15m|30m`).
+```bash
+colab new -s <project-job> --gpu L4 --json
+```
+For heavy GPU with default 10-minute retry queue:
+```bash
+colab new -s <project-job> --gpu A100 --high-mem --json
+```
+If `A100`/`H100` still returns `503` after waiting, increase `--wait 20m` or fall back to `G4` or `L4`.
 
-3. **Run short commands (`< 5 min`) directly:**
-   ```bash
-   colab run -s <project-job> "nvidia-smi"
-   colab exec -s <project-job> -f ./quick_eval.py --timeout 300
-   ```
+### 2. Install packages and upload code (`<= 50 MB`)
+Install Python dependencies:
+```bash
+colab install -s <project-job> -r ./requirements.txt
+```
+Upload local code/config:
+```bash
+colab upload -s <project-job> ./train.py /content/train.py
+```
+*Rule:* NEVER use `colab upload` for datasets `> 50 MB`. Download directly inside Colab:
+- Google Drive public link:
+```bash
+colab exec -s <project-job> --shell "pip install -q gdown && gdown --fuzzy '<URL>' -O /content/data.zip"
+```
+- HuggingFace Hub:
+```bash
+colab exec -s <project-job> --shell "pip install -q huggingface_hub && HF_TOKEN=... hf download ..."
+```
 
-4. **Run `.ipynb` notebooks and save executed output notebook:**
-   ```bash
-   colab push -s <project-job> ./notebook.ipynb /content/notebook.ipynb
-   colab run -s <project-job> "nohup jupyter nbconvert --to notebook --execute /content/notebook.ipynb --output /content/notebook_executed.ipynb --ExecutePreprocessor.timeout=-1 > /content/nb.log 2>&1 < /dev/null & echo PID=\$!"
-   # When done, pull executed notebook back (add --direct if > 50 MB):
-   colab pull -s <project-job> /content/notebook_executed.ipynb ./notebook_executed.ipynb
-   ```
+### 3. Run short commands and scripts (`< 5 min`)
+Check GPU with bash shell:
+```bash
+colab exec -s <project-job> --shell "nvidia-smi"
+```
+Run a local Python script:
+```bash
+colab exec -s <project-job> -f ./quick_eval.py --timeout 300
+```
+Or run one-shot (auto-provision -> run -> auto-stop):
+```bash
+colab run --gpu T4 ./quick_eval.py --batch-size 32
+```
 
-5. **Run long training scripts (`> 5 min`) in background (`nohup`):**
-   ```bash
-   colab run -s <project-job> "nohup python /content/train.py > /content/train.log 2>&1 < /dev/null & echo PID=\$!"
-   ```
-   Then monitor periodically with:
-   ```bash
-   colab run -s <project-job> "tail -n 30 /content/train.log"
-   colab keepalive -s <project-job>
-   ```
+### 4. Run `.ipynb` notebooks and download executed notebook
+Execute all cells in-kernel and automatically download the executed `.ipynb` with full outputs:
+```bash
+colab exec -s <project-job> -f ./notebook.ipynb --output ./notebook_executed.ipynb --timeout 1800
+```
+Or run one-shot with automatic GPU cleanup:
+```bash
+colab run --gpu T4 --output ./notebook_executed.ipynb ./notebook.ipynb
+```
 
-6. **Retrieve results BEFORE stopping (Colab `/content` is ephemeral!):**
-   - Small files (`<= 50 MB`: logs, `metrics.json`, plots, `.ipynb`):
-     ```bash
-     colab pull -s <project-job> /content/metrics.json ./metrics.json
-     ```
-   - Heavy checkpoints/weights (`> 50 MB`, e.g., `1–7 GB`):
-     ```bash
-     colab pull -s <project-job> /content/best.pt ./best.pt --direct
-     ```
-     (Or upload checkpoints per epoch directly from Colab to the user's HuggingFace Private repo.)
+### 5. Run long training scripts (`> 5 min`) in background (`nohup`)
+Start background job:
+```bash
+colab exec -s <project-job> --shell "nohup python3 /content/train.py > /content/train.log 2>&1 < /dev/null & echo PID=\$!"
+```
+Check training log:
+```bash
+colab exec -s <project-job> --shell "tail -n 30 /content/train.log"
+```
+List files on Colab:
+```bash
+colab ls -s <project-job> /content
+```
+Keep session alive periodically:
+```bash
+colab keepalive -s <project-job>
+```
 
-7. **MANDATORY Cleanup — always stop the session after saving artifacts:**
-   ```bash
-   colab stop -s <project-job>
-   ```
-   Verify `colab list` shows no lingering sessions you created so no Compute Units are wasted.
+### 6. Retrieve results BEFORE stopping (Colab `/content` is ephemeral!)
+Download small artifacts (`<= 50 MB`: logs, `metrics.json`, plots, `.ipynb`):
+```bash
+colab download -s <project-job> /content/metrics.json ./metrics.json
+```
+Download heavy checkpoints/weights (`> 50 MB`, e.g. 1-7 GB) directly from Colab:
+```bash
+colab download -s <project-job> /content/best.pt ./best.pt --direct
+```
+
+### 7. MANDATORY Cleanup - always stop the session after saving artifacts
+```bash
+colab stop -s <project-job>
+```
+Verify no lingering sessions remain:
+```bash
+colab sessions
+```

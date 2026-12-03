@@ -1,44 +1,238 @@
-"""Unit tests for colab-cli-hub CLI, Client, and MCP Server."""
+"""Unit tests for colab-cli-hub CLI, Client, and MCP Server (official google-colab-cli parity)."""
 
 from __future__ import annotations
 
+import io
 import json
+import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
-from colab_hub.cli import build_parser
-from colab_hub.client import ColabHubClient, ColabHubError
+from colab_hub.cli import build_parser, main as cli_main
+from colab_hub.client import (
+    ColabHubClient,
+    ColabHubError,
+    _MARKER_BEGIN,
+    _MARKER_END,
+    default_wait_seconds,
+    parse_wait_seconds,
+)
 from colab_hub.mcp_server import TOOLS, handle_rpc
 
 
-class TestColabHubPublic(unittest.TestCase):
-    def test_cli_parser_commands(self) -> None:
+class TestColabHubStandardized(unittest.TestCase):
+    def test_cli_parser_official_commands(self) -> None:
         parser = build_parser()
-        args = parser.parse_args(["new", "-s", "job1", "-g", "L4", "--high-mem"])
-        self.assertEqual(args.command, "new")
-        self.assertEqual(args.session, "job1")
-        self.assertEqual(args.gpu, "L4")
-        self.assertTrue(args.high_mem)
 
-        args_pull = parser.parse_args(["pull", "-s", "job1", "/content/best.pt", "./best.pt", "--direct"])
-        self.assertEqual(args_pull.command, "pull")
-        self.assertTrue(args_pull.direct)
+        # new: CPU default, --gpu, --tpu, --high-mem, --wait
+        a_cpu = parser.parse_args(["new"])
+        self.assertIsNone(a_cpu.gpu)
+        self.assertIsNone(a_cpu.tpu)
+        self.assertIsNone(a_cpu.wait)
 
-        # Verify --json works both before and after subcommand
-        a1 = parser.parse_args(["--json", "status"])
-        a2 = parser.parse_args(["status", "--json"])
-        a3 = parser.parse_args(["new", "-s", "j1", "-g", "L4", "--json"])
-        self.assertTrue(a1.json and a2.json and a3.json)
+        a_gpu = parser.parse_args(["new", "-s", "job1", "--gpu", "A100", "--high-mem", "--wait", "15m"])
+        self.assertEqual(a_gpu.session, "job1")
+        self.assertEqual(a_gpu.gpu, "A100")
+        self.assertTrue(a_gpu.high_mem)
+        self.assertEqual(a_gpu.wait, "15m")
 
-        # Verify `colab login` works with zero arguments (interactive prompt)
+        a_tpu = parser.parse_args(["new", "--tpu", "v5e1"])
+        self.assertEqual(a_tpu.tpu, "v5e1")
+
+        # sessions, status [-s], usage, version
+        self.assertEqual(parser.parse_args(["sessions", "--all"]).command, "sessions")
+        self.assertEqual(parser.parse_args(["status", "-s", "job1"]).session, "job1")
+        self.assertEqual(parser.parse_args(["usage", "--json"]).command, "usage")
+        self.assertEqual(parser.parse_args(["version"]).command, "version")
+
+        # exec with notebook + output + output-image + optional -s
+        a_ex = parser.parse_args(
+            ["exec", "-f", "nb.ipynb", "--output", "out.ipynb", "--output-image", "plot.png"]
+        )
+        self.assertIsNone(a_ex.session)
+        self.assertEqual(a_ex.file, "nb.ipynb")
+        self.assertEqual(a_ex.output, "out.ipynb")
+        self.assertEqual(a_ex.output_image, "plot.png")
+
+        # run fire-and-forget forwarding trailing script flags cleanly
+        a_run = parser.parse_args(["run", "--gpu", "G4", "--wait", "long", "train.py", "--epochs", "10"])
+        self.assertEqual(a_run.command, "run")
+        self.assertEqual(a_run.gpu, "G4")
+        self.assertEqual(a_run.wait, "long")
+        self.assertEqual(a_run.file, "train.py")
+        self.assertEqual(a_run.script_args, ["--epochs", "10"])
+
+        # file commands: ls, upload, download --direct, rm -r, edit, install, repl
+        self.assertEqual(parser.parse_args(["ls", "/content/data"]).path, "/content/data")
+        a_up = parser.parse_args(["upload", "./a.py"])
+        self.assertEqual(a_up.local_path, "./a.py")
+        self.assertIsNone(a_up.remote_path)
+
+        a_dl = parser.parse_args(["download", "/content/best.pt", "./best.pt", "--direct"])
+        self.assertTrue(a_dl.direct)
+
+        a_rm = parser.parse_args(["rm", "-r", "/content/tmp"])
+        self.assertTrue(a_rm.recursive)
+        self.assertEqual(a_rm.paths, ["/content/tmp"])
+
+        a_inst = parser.parse_args(["install", "-r", "requirements.txt", "torch"])
+        self.assertEqual(a_inst.requirements, "requirements.txt")
+        self.assertEqual(a_inst.packages, ["torch"])
+
+        self.assertEqual(parser.parse_args(["edit", "/content/cfg.yaml"]).remote_path, "/content/cfg.yaml")
+        self.assertEqual(parser.parse_args(["repl"]).command, "repl")
+
+        # --json before and after subcommand
+        self.assertTrue(parser.parse_args(["--json", "status"]).json)
+        self.assertTrue(parser.parse_args(["status", "--json"]).json)
+        self.assertTrue(parser.parse_args(["new", "--gpu", "L4", "--json"]).json)
+
+        # login zero-arg interactive
         a_login = parser.parse_args(["login"])
-        self.assertEqual(a_login.command, "login")
         self.assertIsNone(a_login.key_arg)
         self.assertIsNone(a_login.key)
 
-    def test_mcp_initialize_and_tools_list(self) -> None:
+    def test_wait_defaults_and_custom_modes(self) -> None:
+        # Heavy/scarce GPUs default to 10 minutes (600s)
+        for heavy in ("A100", "a100", "H100", "G4"):
+            self.assertEqual(default_wait_seconds(heavy), 600)
+            self.assertEqual(parse_wait_seconds(None, heavy), 600)
+            self.assertEqual(parse_wait_seconds("auto", heavy), 600)
+
+        # Standard accelerators default to 125s
+        for std in ("CPU", "T4", "L4", "V5E1", "V6E1"):
+            self.assertEqual(default_wait_seconds(std), 125)
+            self.assertEqual(parse_wait_seconds(None, std), 125)
+
+        # Presets and explicit durations
+        self.assertEqual(parse_wait_seconds("fast", "A100"), 60)
+        self.assertEqual(parse_wait_seconds("normal", "A100"), 125)
+        self.assertEqual(parse_wait_seconds("long", "T4"), 600)
+        self.assertEqual(parse_wait_seconds("persist", "H100"), 1800)
+        self.assertEqual(parse_wait_seconds("90s", "A100"), 90)
+        self.assertEqual(parse_wait_seconds("3m", "A100"), 180)
+        self.assertEqual(parse_wait_seconds("15m", "H100"), 900)
+        self.assertEqual(parse_wait_seconds("1h", "G4"), 3600)
+        self.assertEqual(parse_wait_seconds(300, "T4"), 300)
+
+        with self.assertRaises(ColabHubError):
+            parse_wait_seconds("invalid-time", "A100")
+
+    def test_create_session_retries_503_and_stops_on_403(self) -> None:
+        client = ColabHubClient(base_url="https://example.invalid", api_key="ck_test")
+        calls = {"n": 0}
+
+        def _flaky_req(*_args, **_kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ColabHubError("HTTP 503: busy", status_code=503)
+            return {"session": {"session_id": "s_ok", "session_name": "a100-job", "gpu": "A100"}}
+
+        with (
+            patch.object(client, "_request_json", side_effect=_flaky_req),
+            patch("colab_hub.client.time.sleep", return_value=None),
+        ):
+            sess = client.create_session(session_name="a100-job", gpu="A100", wait_seconds=600)
+        self.assertEqual(sess["session_id"], "s_ok")
+        self.assertEqual(sess["wait_rounds"], 2)
+
+        # 403 must NOT retry
+        with patch.object(
+            client, "_request_json", side_effect=ColabHubError("HTTP 403: forbidden", status_code=403)
+        ) as m_req:
+            with self.assertRaises(ColabHubError) as ctx:
+                client.create_session(gpu="A100", wait_seconds=600)
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(m_req.call_count, 1)
+
+    def test_removed_legacy_aliases_rejected(self) -> None:
+        parser = build_parser()
+        for legacy in ("push", "pull", "list", "whoami", "unassign"):
+            with self.assertRaises(SystemExit), patch("sys.stderr", new=io.StringIO()):
+                parser.parse_args([legacy])
+
+    def test_auto_resolve_single_session(self) -> None:
+        client = ColabHubClient(base_url="https://example.invalid", api_key="ck_test")
+        with patch.object(client, "sessions", return_value=[{"session_name": "only-one"}]):
+            self.assertEqual(client.resolve_session(None), "only-one")
+        with patch.object(client, "sessions", return_value=[]):
+            with self.assertRaises(ColabHubError):
+                client.resolve_session(None)
+        with patch.object(
+            client, "sessions", return_value=[{"session_name": "a"}, {"session_name": "b"}]
+        ):
+            with self.assertRaises(ColabHubError):
+                client.resolve_session(None)
+
+    def test_run_ephemeral_always_stops_without_keep(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "hello.py"
+            script.write_text("print('hi')\n", encoding="utf-8")
+
+            mock_client = MagicMock()
+            mock_client.create_session.return_value = {
+                "session_id": "s_1234",
+                "session_name": "run-abc",
+                "gpu": "T4",
+            }
+            mock_client.exec.return_value = {"ok": True, "exit_code": 0, "stdout": "hi\n", "stderr": ""}
+            mock_client.stop_session.return_value = {"ok": True, "session_name": "run-abc", "session_id": "s_1234"}
+
+            buf_out = io.StringIO()
+            with (
+                patch("colab_hub.cli.ColabHubClient", return_value=mock_client),
+                patch("sys.stdout", new=buf_out),
+            ):
+                rc = cli_main(["run", "--gpu", "T4", "--json", str(script), "--arg", "1"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf_out.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertTrue(payload["stopped"])
+            mock_client.upload_file.assert_called_once()
+            exec_call_cmd = mock_client.exec.call_args[0][1]
+            self.assertIn("--arg", exec_call_cmd)
+            self.assertIn("1", exec_call_cmd)
+            mock_client.stop_session.assert_called_once_with("s_1234")
+
+    def test_exec_notebook_flow(self) -> None:
+        client = ColabHubClient(base_url="https://example.invalid", api_key="ck_test")
+        with tempfile.TemporaryDirectory() as td:
+            nb = Path(td) / "demo.ipynb"
+            nb.write_text(json.dumps({"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}), encoding="utf-8")
+            out_nb = Path(td) / "demo_out.ipynb"
+
+            fake_meta = {
+                "ok": True,
+                "remote_output": "/content/demo_out.ipynb",
+                "cell_count": 2,
+                "executed_cells": 2,
+                "remote_images": [],
+            }
+            fake_exec_res = {
+                "ok": True,
+                "exit_code": 0,
+                "stdout": f"hello cell\n{_MARKER_BEGIN}{json.dumps(fake_meta)}{_MARKER_END}\n",
+                "stderr": "",
+            }
+            with (
+                patch.object(client, "upload_file", return_value={"ok": True}) as m_up,
+                patch.object(client, "exec", return_value=fake_exec_res),
+                patch.object(
+                    client,
+                    "download_file",
+                    return_value={"ok": True, "local_path": str(out_nb), "size_bytes": 123},
+                ) as m_dl,
+            ):
+                res = client.exec_notebook("s1", nb, output_ipynb=out_nb)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["local_output"], str(out_nb))
+            self.assertEqual(res["stdout"], "hello cell")
+            m_up.assert_called_once()
+            m_dl.assert_called_once_with("s1", "/content/demo_out.ipynb", out_nb)
+
+    def test_mcp_initialize_and_official_tools(self) -> None:
         init_resp = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        self.assertIsNotNone(init_resp)
         assert init_resp is not None
         self.assertEqual(init_resp["result"]["serverInfo"]["name"], "colab-cli-hub")
 
@@ -46,7 +240,20 @@ class TestColabHubPublic(unittest.TestCase):
         assert list_resp is not None
         names = [t["name"] for t in list_resp["result"]["tools"]]
         self.assertEqual(len(names), len(TOOLS))
-        for expected in ("colab_status", "colab_new", "colab_exec", "colab_push", "colab_pull", "colab_stop"):
+        for expected in (
+            "colab_status",
+            "colab_usage",
+            "colab_sessions",
+            "colab_new",
+            "colab_exec",
+            "colab_install",
+            "colab_ls",
+            "colab_upload",
+            "colab_download",
+            "colab_rm",
+            "colab_keepalive",
+            "colab_stop",
+        ):
             self.assertIn(expected, names)
 
     def test_client_missing_config_raises(self) -> None:
@@ -63,13 +270,30 @@ class TestColabHubPublic(unittest.TestCase):
                     "jsonrpc": "2.0",
                     "id": 3,
                     "method": "tools/call",
-                    "params": {"name": "colab_status", "arguments": {}},
+                    "params": {"name": "colab_usage", "arguments": {}},
                 }
             )
             assert resp is not None
             self.assertFalse(resp["result"]["isError"])
             payload = json.loads(resp["result"]["content"][0]["text"])
-            self.assertEqual(payload["key"]["name"], "demo")
+            self.assertEqual(payload["key_name"], "demo")
+            self.assertEqual(payload["cu_used"], 1.25)
+
+    def test_no_long_dashes_anywhere_in_repo(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        bad: list[str] = []
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            if any(p in {".git", "__pycache__", ".pytest_cache", "dist", "build"} for p in path.parts):
+                continue
+            if path.suffix.lower() not in {".py", ".md", ".toml", ".txt", ".json"}:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for ch_name, ch in (("en-dash", "\u2013"), ("em-dash", "\u2014")):
+                if ch in text:
+                    bad.append(f"{path.relative_to(root)} contains {ch_name}")
+        self.assertEqual(bad, [], f"Long dashes found: {bad}")
 
 
 if __name__ == "__main__":

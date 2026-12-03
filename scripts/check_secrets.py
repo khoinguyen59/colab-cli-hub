@@ -20,6 +20,7 @@ PATTERNS = [
     ("Personal Windows Path", re.compile(r"Nguyen Trong Khoi", re.IGNORECASE)),
     ("Personal Gmail Address", re.compile(r"[a-zA-Z0-9._%+-]+@gmail\.com")),
     ("TryCloudflare Active Tunnel URL", re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")),
+    ("Forbidden Long Dash (use '-' instead)", re.compile(r"[\u2013\u2014]")),
 ]
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", "dist", "build", ".venv", "venv"}

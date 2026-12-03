@@ -1,7 +1,13 @@
-"""Colab CLI Hub — Client CLI & MCP Server for remote Google Colab GPUs via Broker API Key."""
+"""Colab CLI Hub - Client CLI & MCP Server for remote Google Colab GPUs via Broker API Key."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
-from colab_hub.client import ColabHubClient, ColabHubError
+from colab_hub.client import ColabHubClient, ColabHubError, default_wait_seconds, parse_wait_seconds
 
-__all__ = ["ColabHubClient", "ColabHubError", "__version__"]
+__all__ = [
+    "ColabHubClient",
+    "ColabHubError",
+    "__version__",
+    "default_wait_seconds",
+    "parse_wait_seconds",
+]

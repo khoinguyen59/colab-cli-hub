@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "colab-cli-hub"
-version = "1.0.0"
-description = "Colab GPU CLI & MCP Server for users and AI agents — zero local OAuth JSON required"
+version = "1.1.0"
+description = "Colab GPU CLI & MCP Server matching google-colab-cli - zero local OAuth JSON required"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}

@@ -1,8 +1,8 @@
 """Zero-dependency MCP Server (JSON-RPC 2.0 over stdio) for AI Agents.
 
 Works out-of-the-box in Antigravity, Claude Code, Cursor, Codex, and Windsurf.
-Reads credentials from environment variables ``COLAB_HUB_URL`` / ``COLAB_HUB_KEY``
-or from ``~/.colab-hub/config.json`` created by ``colab login``.
+Reads credentials from ``~/.colab-hub/config.json`` created by ``colab login``
+(or from environment variable ``COLAB_HUB_KEY``).
 """
 
 from __future__ import annotations
@@ -17,11 +17,16 @@ from colab_hub.client import ColabHubClient, ColabHubError
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "colab_status",
-        "description": "Kiểm tra hạn mức Compute Units (CU), danh sách GPU được phép dùng và các phiên Colab đang chạy của API Key hiện tại.",
+        "description": "Xem trạng thái phiên Colab, hạn mức Compute Units (CU) và danh sách GPU/TPU được phép dùng.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
-        "name": "colab_list",
+        "name": "colab_usage",
+        "description": "Xem chi tiết số Compute Units (CU) đã dùng, hạn mức tối đa và phần còn lại của API Key.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "colab_sessions",
         "description": "Liệt kê các phiên Google Colab của API Key hiện tại.",
         "inputSchema": {
             "type": "object",
@@ -33,63 +38,116 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "colab_new",
-        "description": "Cấp phát một phiên GPU/TPU Google Colab mới qua Broker (hỗ trợ tự động fallback tài khoản phía sau).",
+        "description": "Tạo một phiên Google Colab mới (CPU mặc định, hoặc chỉ định gpu / tpu). Với A100/H100/G4 mặc định tự treo chờ tối đa 10 phút.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session_name": {"type": "string", "description": "Tên phiên dễ nhớ (ví dụ: train-model)"},
-                "gpu": {
-                    "type": "string",
-                    "description": "Loại GPU/TPU: T4, L4, G4, A100, H100, CPU, V5E1, V6E1",
-                    "default": "T4",
-                },
+                "session_name": {"type": "string", "description": "Tên phiên dễ nhớ (ví dụ: train1)"},
+                "gpu": {"type": "string", "description": "Loại GPU: T4, L4, G4, A100, H100"},
+                "tpu": {"type": "string", "description": "Loại TPU: v5e1, v6e1"},
                 "high_mem": {"type": "boolean", "description": "Bật High-RAM nếu hỗ trợ", "default": False},
-                "wait_seconds": {"type": "integer", "description": "Thời gian chờ cấp phát tối đa mỗi acc (giây)", "default": 125},
+                "wait": {
+                    "type": "string",
+                    "description": "Thời gian treo chờ cấp máy (mặc định 10m cho A100/H100/G4, 125s cho loại khác; hỗ trợ fast, normal, long, persist hoặc 60s, 5m, 15m)",
+                },
+                "wait_seconds": {
+                    "type": "integer",
+                    "description": "Thời gian chờ cấp máy tính bằng giây (tùy chọn thay cho wait)",
+                },
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "colab_exec",
-        "description": "Chạy code Python hoặc lệnh bash shell (shell=true) trên phiên Google Colab đang hoạt động.",
+        "description": "Chạy code Python hoặc lệnh bash shell (shell=true) trên phiên Colab đang hoạt động.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Tên phiên hoặc session_id"},
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống để tự chọn nếu chỉ có 1 phiên đang chạy)"},
                 "code": {"type": "string", "description": "Mã Python hoặc lệnh bash cần chạy"},
                 "shell": {"type": "boolean", "description": "Đặt true để chạy lệnh bash shell", "default": False},
                 "timeout": {"type": "integer", "description": "Timeout (giây, mặc định 300, tối đa 1800)", "default": 300},
             },
-            "required": ["session", "code"],
+            "required": ["code"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "colab_push",
-        "description": "Đẩy file nhỏ (<= 50 MB) từ máy cục bộ lên Google Colab. Với dataset > 50 MB, dùng colab_exec với gdown hoặc huggingface-cli.",
+        "name": "colab_install",
+        "description": "Cài đặt thư viện Python lên phiên Colab (ưu tiên uv, dự phòng pip).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Tên phiên hoặc session_id"},
-                "local_path": {"type": "string", "description": "Đường dẫn file trên máy cục bộ"},
-                "remote_path": {"type": "string", "description": "Đường dẫn đích trên Colab (ví dụ: /content/train.py)"},
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
+                "packages": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Danh sách tên gói Python cần cài",
+                },
+                "requirements_file": {"type": "string", "description": "Đường dẫn file requirements.txt cục bộ"},
+                "upgrade": {"type": "boolean", "description": "Nâng cấp gói lên bản mới nhất", "default": False},
+                "timeout": {"type": "integer", "description": "Timeout cài đặt (giây)", "default": 600},
             },
-            "required": ["session", "local_path", "remote_path"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "colab_pull",
-        "description": "Kéo file kết quả từ Colab về máy. Đặt direct=true cho file nặng (> 50 MB) để tải trực tiếp từ Colab không qua VPS.",
+        "name": "colab_ls",
+        "description": "Liệt kê file và thư mục trên máy ảo Colab.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Tên phiên hoặc session_id"},
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
+                "path": {"type": "string", "description": "Đường dẫn thư mục trên Colab (mặc định /content)", "default": "/content"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_upload",
+        "description": "Tải file nhỏ (<= 50 MB) từ máy cục bộ lên Google Colab. Với dataset > 50 MB, dùng colab_exec (shell=true) với gdown hoặc huggingface_hub.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
+                "local_path": {"type": "string", "description": "Đường dẫn file trên máy cục bộ"},
+                "remote_path": {"type": "string", "description": "Đường dẫn đích trên Colab (mặc định /content/<tên_file>)"},
+            },
+            "required": ["local_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_download",
+        "description": "Tải file kết quả từ Colab về máy. Đặt direct=true (hoặc tự chuyển khi > 50 MB) để tải trực tiếp không qua máy chủ trung gian.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
                 "remote_path": {"type": "string", "description": "Đường dẫn file trên Colab"},
                 "local_path": {"type": "string", "description": "Đường dẫn lưu cục bộ"},
-                "direct": {"type": "boolean", "description": "Mở link tải trực tiếp từ Colab (cho checkpoint > 50 MB)", "default": False},
+                "direct": {"type": "boolean", "description": "Mở link tải trực tiếp từ Colab (cho file nặng > 50 MB)", "default": False},
             },
-            "required": ["session", "remote_path"],
+            "required": ["remote_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_rm",
+        "description": "Xóa file hoặc thư mục (recursive=true) trên Colab.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Danh sách đường dẫn trên Colab cần xóa",
+                },
+                "recursive": {"type": "boolean", "description": "Xóa đệ quy cả thư mục", "default": False},
+            },
+            "required": ["paths"],
             "additionalProperties": False,
         },
     },
@@ -99,21 +157,19 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Tên phiên hoặc session_id"},
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
             },
-            "required": ["session"],
             "additionalProperties": False,
         },
     },
     {
         "name": "colab_stop",
-        "description": "Tắt và giải phóng GPU của phiên Google Colab sau khi hoàn thành (BẮT BUỘC gọi sau khi lưu kết quả để tiết kiệm CU).",
+        "description": "Tắt và giải phóng GPU/TPU của phiên Google Colab sau khi hoàn thành (BẮT BUỘC gọi sau khi lưu kết quả để tiết kiệm CU).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Tên phiên hoặc session_id"},
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
             },
-            "required": ["session"],
             "additionalProperties": False,
         },
     },
@@ -124,32 +180,74 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     client = ColabHubClient()
     if name == "colab_status":
         return client.me()
-    if name == "colab_list":
-        return {"sessions": client.list_sessions(include_stopped=bool(args.get("all", False)))}
+    if name == "colab_usage":
+        info = client.me()
+        k = info.get("key") or {}
+        return {
+            "ok": True,
+            "key_name": k.get("name"),
+            "key_id": k.get("key_id"),
+            "cu_used": float(k.get("cu_used") or 0.0),
+            "cu_limit": k.get("cu_limit"),
+            "cu_remaining": k.get("cu_remaining"),
+            "allowed_gpus": k.get("allowed_gpus") or [],
+            "sessions": info.get("sessions") or [],
+        }
+    if name == "colab_sessions":
+        return {"sessions": client.sessions(include_stopped=bool(args.get("all", False)))}
     if name == "colab_new":
+        wait_val = args.get("wait") if args.get("wait") is not None else args.get("wait_seconds")
         return client.create_session(
             session_name=args.get("session_name"),
-            gpu=str(args.get("gpu") or "T4"),
+            gpu=args.get("gpu"),
+            tpu=args.get("tpu"),
             high_mem=bool(args.get("high_mem", False)),
-            wait_seconds=int(args.get("wait_seconds") or 125),
+            wait_seconds=wait_val,
         )
     if name == "colab_exec":
+        sess = client.resolve_session(args.get("session"))
         return client.exec(
-            str(args["session"]),
+            sess,
             str(args["code"]),
             shell=bool(args.get("shell", False)),
             timeout=int(args.get("timeout") or 300),
         )
-    if name == "colab_push":
-        return client.push_file(str(args["session"]), str(args["local_path"]), str(args["remote_path"]))
-    if name == "colab_pull":
+    if name == "colab_install":
+        sess = client.resolve_session(args.get("session"))
+        return client.install_packages(
+            sess,
+            packages=list(args.get("packages") or []),
+            requirements_file=args.get("requirements_file"),
+            upgrade=bool(args.get("upgrade", False)),
+            timeout=int(args.get("timeout") or 600),
+        )
+    if name == "colab_ls":
+        sess = client.resolve_session(args.get("session"))
+        return client.ls_files(sess, str(args.get("path") or "/content"))
+    if name == "colab_upload":
+        sess = client.resolve_session(args.get("session"))
+        return client.upload_file(sess, str(args["local_path"]), args.get("remote_path"))
+    if name == "colab_download":
+        sess = client.resolve_session(args.get("session"))
+        remote_path = str(args["remote_path"])
+        local_path = args.get("local_path")
         if bool(args.get("direct", False)):
-            return client.pull_direct(str(args["session"]), str(args["remote_path"]), args.get("local_path"))
-        return client.pull_file(str(args["session"]), str(args["remote_path"]), args.get("local_path"))
+            return client.download_direct(sess, remote_path, local_path)
+        try:
+            return client.download_file(sess, remote_path, local_path)
+        except ColabHubError as exc:
+            if exc.status_code == 413:
+                return client.download_direct(sess, remote_path, local_path)
+            raise
+    if name == "colab_rm":
+        sess = client.resolve_session(args.get("session"))
+        return client.rm_files(sess, list(args.get("paths") or []), recursive=bool(args.get("recursive", False)))
     if name == "colab_keepalive":
-        return client.keepalive(str(args["session"]))
+        sess = client.resolve_session(args.get("session"))
+        return client.keepalive(sess)
     if name == "colab_stop":
-        return client.stop_session(str(args["session"]))
+        sess = client.resolve_session(args.get("session"))
+        return client.stop_session(sess)
     raise ColabHubError(f"Tool không được hỗ trợ: {name}")
 
 
