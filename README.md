@@ -27,14 +27,18 @@ pip install -e .
 ```
 
 ### Đăng nhập 1 lần (chỉ cần nhập API Key)
-Gõ lệnh sau rồi nhấn **Enter**, hệ thống sẽ hiện dòng hỏi riêng `Nhập API Key:` (ẩn ký tự để bảo mật) — dán key vào và nhấn **Enter** là dùng được ngay:
-```bash
-colab login
+Gõ lệnh `colab login` rồi nhấn **Enter**, hệ thống sẽ tự xuống dòng hỏi riêng `Nhập API Key:` *(ẩn ký tự)* — dán key vào và nhấn **Enter** là dùng ngay như `google-colab-cli`:
+```text
+$ colab login
+Nhập API Key: ********
+Đăng nhập thành công! Đã lưu cấu hình tại: ~/.colab-hub/config.json
+  Key:                nhom-vla (k_nhom_vla_xxxxxx)
+  CU đã dùng:         0.00 / 100.00 CU
+  GPU cho phép:       T4, L4, G4
+  Giới hạn song song: 2 phiên
 ```
 
-Thông tin đăng nhập được lưu cục bộ tại `~/.colab-hub/config.json` (quyền chỉ chủ tài khoản đọc). Dùng được ngay toàn bộ các lệnh bên dưới y hệt `google-colab-cli`.
-
-*(Tùy chọn cho CI/CD hoặc script tự động: có thể đặt biến môi trường `COLAB_HUB_KEY="ck_live_..."`.)*
+*(Để đăng xuất / đổi key: chạy `colab logout` hoặc chạy lại `colab login`. Để cập nhật phiên bản mới nhất: `pip install --upgrade git+https://github.com/khoinguyen59/colab-cli-hub.git`. Với CI/CD tự động có thể đặt biến môi trường `COLAB_HUB_KEY="ck_live_..."`.)*
 
 ---
 
@@ -208,4 +212,4 @@ Danh sách các MCP tools được cung cấp:
 ## 6. Bảo mật
 - **Không bao giờ** commit file `~/.colab-hub/config.json` hay chia sẻ `ck_live_...` lên GitHub.
 - Mỗi API Key bị cách ly hoàn toàn: bạn chỉ thấy và điều khiển được các phiên do chính API Key của bạn tạo ra.
-- Repo này chỉ chứa mã nguồn Client & MCP thuần túy — không chứa bất kỳ khóa truy cập, địa chỉ máy chủ hay tài khoản Google nào.
+- Repo này chỉ chứa mã nguồn Client & MCP thuần túy — không chứa bất kỳ khóa truy cập, IP VPS, SSH key hay tài khoản Google nào.
