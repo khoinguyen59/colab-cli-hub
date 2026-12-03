@@ -35,7 +35,15 @@ Use the `colab` CLI (or `colab-mcp` tools) to run remote GPU/TPU jobs cleanly an
    colab exec -s <project-job> -f ./quick_eval.py --timeout 300
    ```
 
-4. **Run long training jobs (`> 5 min`) in background (`nohup`):**
+4. **Run `.ipynb` notebooks and save executed output notebook:**
+   ```bash
+   colab push -s <project-job> ./notebook.ipynb /content/notebook.ipynb
+   colab run -s <project-job> "nohup jupyter nbconvert --to notebook --execute /content/notebook.ipynb --output /content/notebook_executed.ipynb --ExecutePreprocessor.timeout=-1 > /content/nb.log 2>&1 < /dev/null & echo PID=\$!"
+   # When done, pull executed notebook back (add --direct if > 50 MB):
+   colab pull -s <project-job> /content/notebook_executed.ipynb ./notebook_executed.ipynb
+   ```
+
+5. **Run long training scripts (`> 5 min`) in background (`nohup`):**
    ```bash
    colab run -s <project-job> "nohup python /content/train.py > /content/train.log 2>&1 < /dev/null & echo PID=\$!"
    ```
@@ -45,7 +53,7 @@ Use the `colab` CLI (or `colab-mcp` tools) to run remote GPU/TPU jobs cleanly an
    colab keepalive -s <project-job>
    ```
 
-5. **Retrieve results BEFORE stopping (Colab `/content` is ephemeral!):**
+6. **Retrieve results BEFORE stopping (Colab `/content` is ephemeral!):**
    - Small files (`<= 50 MB`: logs, `metrics.json`, plots, `.ipynb`):
      ```bash
      colab pull -s <project-job> /content/metrics.json ./metrics.json
@@ -56,7 +64,7 @@ Use the `colab` CLI (or `colab-mcp` tools) to run remote GPU/TPU jobs cleanly an
      ```
      (Or upload checkpoints per epoch directly from Colab to the user's HuggingFace Private repo.)
 
-6. **MANDATORY Cleanup — always stop the session after saving artifacts:**
+7. **MANDATORY Cleanup — always stop the session after saving artifacts:**
    ```bash
    colab stop -s <project-job>
    ```

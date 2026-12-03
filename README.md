@@ -87,6 +87,29 @@ colab push -s train1 ./train.py /content/train.py
 colab pull -s train1 /content/metrics.json ./metrics.json
 ```
 
+### Chạy file Notebook (`.ipynb`) & Tải file Notebook kết quả về máy
+Nếu bạn cần chạy nguyên file `.ipynb` trên GPU Colab rồi tải lại file `.ipynb` đã lưu sẵn toàn bộ output (log, bảng số liệu, biểu đồ trong từng cell):
+
+```bash
+# 1. Đẩy file notebook gốc lên Colab
+colab push -s train1 ./bai_tap.ipynb /content/bai_tap.ipynb
+
+# 2. Chạy toàn bộ các cell trên GPU và xuất ra file notebook kết quả
+colab run -s train1 "jupyter nbconvert --to notebook --execute /content/bai_tap.ipynb --output /content/bai_tap_ket_qua.ipynb --ExecutePreprocessor.timeout=-1" --timeout 1800
+
+# (Nếu notebook chạy lâu nhiều giờ, chạy nền bằng nohup rồi theo dõi log:)
+# colab run -s train1 "nohup jupyter nbconvert --to notebook --execute /content/bai_tap.ipynb --output /content/bai_tap_ket_qua.ipynb --ExecutePreprocessor.timeout=-1 > /content/nb.log 2>&1 < /dev/null &"
+# colab run -s train1 "tail -n 20 /content/nb.log"
+
+# 3. Tải file notebook kết quả về máy
+colab pull -s train1 /content/bai_tap_ket_qua.ipynb ./bai_tap_ket_qua.ipynb
+
+# (Nếu file .ipynb kết quả > 50 MB do chứa nhiều ảnh lớn, thêm cờ --direct:)
+# colab pull -s train1 /content/bai_tap_ket_qua.ipynb ./bai_tap_ket_qua.ipynb --direct
+```
+
+*(Ngoài ra có thể nén toàn bộ thư mục kết quả `zip -r /content/results.zip /content/outputs` rồi kéo 1 lần bằng `colab pull` hoặc `colab pull --direct`.)*
+
 ### Quản lý & Tắt GPU (RẤT QUAN TRỌNG)
 ```bash
 # Xem các phiên đang chạy của API Key hiện tại
