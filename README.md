@@ -16,12 +16,12 @@
 
 ### Cài đặt trực tiếp từ GitHub
 ```bash
-pip install git+https://github.com/<OWNER>/colab-cli-hub.git
+pip install git+https://github.com/khoinguyen59/colab-cli-hub.git
 ```
 
 *(Hoặc clone về máy cài chế độ editable:)*
 ```bash
-git clone https://github.com/<OWNER>/colab-cli-hub.git
+git clone https://github.com/khoinguyen59/colab-cli-hub.git
 cd colab-cli-hub
 pip install -e .
 ```
@@ -162,7 +162,7 @@ Bạn có **2 cách** để AI Agent tự động thuê GPU, đẩy code train, 
 ### Cách 1: Dùng Skill / Hướng dẫn sẵn (`SKILL.md` + `AGENTS.md`) — khuyên dùng nhất
 1. Cài package và đăng nhập 1 lần:
    ```bash
-   pip install git+https://github.com/<OWNER>/colab-cli-hub.git
+   pip install git+https://github.com/khoinguyen59/colab-cli-hub.git
    colab login --url https://<BROKER_URL> --key ck_live_xxxx
    ```
 2. Copy file [`SKILL.md`](./SKILL.md) vào thư mục skills của Agent (hoặc nhắc Agent đọc `SKILL.md` trong repo này).
