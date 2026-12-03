@@ -209,6 +209,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--url", default=argparse.SUPPRESS, help="Ghi đè URL Broker (mặc định đọc từ ~/.colab-hub/config.json hoặc COLAB_HUB_URL)")
+    common.add_argument("--key", default=argparse.SUPPRESS, help="Ghi đè API Key (mặc định đọc từ ~/.colab-hub/config.json hoặc COLAB_HUB_KEY)")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Xuất kết quả dạng JSON chuẩn (tiện cho AI Agent)")
+
     parser = argparse.ArgumentParser(
         prog="colab",
         description="Colab CLI Hub — Điều khiển Google Colab GPU qua Broker API Key (không cần OAuth JSON).",
@@ -216,34 +221,35 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"colab-cli-hub {__version__}")
     parser.add_argument("--url", default=None, help="Ghi đè URL Broker (mặc định đọc từ ~/.colab-hub/config.json hoặc COLAB_HUB_URL)")
     parser.add_argument("--key", default=None, help="Ghi đè API Key (mặc định đọc từ ~/.colab-hub/config.json hoặc COLAB_HUB_KEY)")
-    parser.add_argument("--json", action="store_true", help="Xuất kết quả dạng JSON chuẩn (tiện cho AI Agent)")
+    parser.add_argument("--json", action="store_true", default=False, help="Xuất kết quả dạng JSON chuẩn (tiện cho AI Agent)")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_login = sub.add_parser("login", help="Đăng nhập bằng URL Broker & API Key được cấp")
     p_login.add_argument("--url", required=True, help="URL công khai của Colab Broker (ví dụ: https://...)")
     p_login.add_argument("--key", required=True, help="API Key được cấp (ví dụ: ck_live_...)")
+    p_login.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Xuất kết quả dạng JSON chuẩn")
     p_login.set_defaults(func=cmd_login)
 
-    p_logout = sub.add_parser("logout", help="Xóa API Key đã lưu cục bộ")
+    p_logout = sub.add_parser("logout", parents=[common], help="Xóa API Key đã lưu cục bộ")
     p_logout.set_defaults(func=cmd_logout)
 
     for alias in ("status", "whoami"):
-        p_st = sub.add_parser(alias, help="Xem hạn mức CU, GPU được phép và các phiên đang chạy")
+        p_st = sub.add_parser(alias, parents=[common], help="Xem hạn mức CU, GPU được phép và các phiên đang chạy")
         p_st.set_defaults(func=cmd_status)
 
-    p_ls = sub.add_parser("list", help="Liệt kê các phiên Colab của API Key hiện tại")
+    p_ls = sub.add_parser("list", parents=[common], help="Liệt kê các phiên Colab của API Key hiện tại")
     p_ls.add_argument("--all", action="store_true", help="Hiển thị cả các phiên đã dừng")
     p_ls.set_defaults(func=cmd_list)
 
-    p_new = sub.add_parser("new", help="Tạo phiên GPU/TPU Colab mới")
+    p_new = sub.add_parser("new", parents=[common], help="Tạo phiên GPU/TPU Colab mới")
     p_new.add_argument("-s", "--session", default=None, help="Tên phiên (ví dụ: train1)")
     p_new.add_argument("-g", "--gpu", default="T4", help="Loại GPU/TPU: T4, L4, G4, A100, H100, CPU, V5E1, V6E1")
     p_new.add_argument("--high-mem", action="store_true", help="Yêu cầu High-RAM (nếu hỗ trợ)")
     p_new.add_argument("--wait", type=int, default=125, help="Thời gian chờ cấp phát tối đa mỗi acc trong pool (giây)")
     p_new.set_defaults(func=cmd_new)
 
-    p_exec = sub.add_parser("exec", help="Thực thi mã Python (hoặc shell với --shell) trên phiên Colab")
+    p_exec = sub.add_parser("exec", parents=[common], help="Thực thi mã Python (hoặc shell với --shell) trên phiên Colab")
     p_exec.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
     p_exec.add_argument("-f", "--file", default=None, help="Đường dẫn file script cục bộ")
     p_exec.add_argument("--shell", action="store_true", help="Chạy như lệnh bash shell thay vì Python")
@@ -251,19 +257,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_exec.add_argument("code", nargs="*", help="Đoạn mã/lệnh cần chạy")
     p_exec.set_defaults(func=lambda a: cmd_exec(a, force_shell=False))
 
-    p_run = sub.add_parser("run", help="Chạy nhanh lệnh bash shell trên Colab (tương đương exec --shell)")
+    p_run = sub.add_parser("run", parents=[common], help="Chạy nhanh lệnh bash shell trên Colab (tương đương exec --shell)")
     p_run.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
     p_run.add_argument("--timeout", type=int, default=300, help="Timeout thực thi (giây)")
     p_run.add_argument("code", nargs="+", help="Lệnh bash cần chạy (ví dụ: \"nvidia-smi\")")
     p_run.set_defaults(func=lambda a: cmd_exec(a, force_shell=True))
 
-    p_push = sub.add_parser("push", help="Đẩy file nhỏ (<= 50 MB) từ máy cục bộ lên Colab")
+    p_push = sub.add_parser("push", parents=[common], help="Đẩy file nhỏ (<= 50 MB) từ máy cục bộ lên Colab")
     p_push.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
     p_push.add_argument("local_path", help="File nguồn trên máy cục bộ")
     p_push.add_argument("remote_path", help="Đường dẫn đích trên Colab (ví dụ: /content/train.py)")
     p_push.set_defaults(func=cmd_push)
 
-    p_pull = sub.add_parser("pull", help="Kéo file kết quả từ Colab về máy (dùng --direct cho file > 50 MB)")
+    p_pull = sub.add_parser("pull", parents=[common], help="Kéo file kết quả từ Colab về máy (dùng --direct cho file > 50 MB)")
     p_pull.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
     p_pull.add_argument("remote_path", help="File nguồn trên Colab (ví dụ: /content/metrics.json)")
     p_pull.add_argument("local_path", nargs="?", default=None, help="Đường dẫn lưu cục bộ")
@@ -271,12 +277,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("--ttl", type=int, default=900, help="Thời hạn link tải trực tiếp (giây, mặc định 900)")
     p_pull.set_defaults(func=cmd_pull)
 
-    p_ka = sub.add_parser("keepalive", help="Giữ sống phiên Colab đang chạy")
+    p_ka = sub.add_parser("keepalive", parents=[common], help="Giữ sống phiên Colab đang chạy")
     p_ka.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
     p_ka.set_defaults(func=cmd_keepalive)
 
     for alias in ("stop", "unassign"):
-        p_stop = sub.add_parser(alias, help="Tắt và giải phóng GPU phiên Colab của bạn")
+        p_stop = sub.add_parser(alias, parents=[common], help="Tắt và giải phóng GPU phiên Colab của bạn")
         p_stop.add_argument("-s", "--session", required=True, help="Tên phiên hoặc session_id")
         p_stop.set_defaults(func=cmd_stop)
 

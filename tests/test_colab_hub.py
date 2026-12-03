@@ -24,6 +24,12 @@ class TestColabHubPublic(unittest.TestCase):
         self.assertEqual(args_pull.command, "pull")
         self.assertTrue(args_pull.direct)
 
+        # Verify --json works both before and after subcommand
+        a1 = parser.parse_args(["--json", "status"])
+        a2 = parser.parse_args(["status", "--json"])
+        a3 = parser.parse_args(["new", "-s", "j1", "-g", "L4", "--json"])
+        self.assertTrue(a1.json and a2.json and a3.json)
+
     def test_mcp_initialize_and_tools_list(self) -> None:
         init_resp = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
         self.assertIsNotNone(init_resp)
