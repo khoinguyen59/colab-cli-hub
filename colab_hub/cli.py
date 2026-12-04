@@ -76,19 +76,25 @@ def _make_progress_cb(is_json: bool):
     return _prog
 
 
-def _make_retry_cb(accel: str, is_json: bool):
-    def _on_retry(round_num: int, elapsed: float, total: int, sleep_s: int, _detail: str) -> None:
+def _make_alloc_progress_cb(accel: str, is_json: bool):
+    def _on_progress(job: dict[str, Any]) -> None:
         if is_json:
             return
-        em, es = divmod(int(elapsed), 60)
-        tm, ts = divmod(int(total), 60)
+        elapsed = int(float(job.get("elapsed_sec") or 0))
+        total = int(job.get("wait_seconds") or 0)
+        em, es = divmod(elapsed, 60)
+        tm, ts = divmod(total, 60)
+        racing = int(job.get("racing_total") or 1)
+        attempts = int(job.get("attempts_total") or 0)
+        sc = job.get("status_counts") or {}
+        st_txt = ", ".join(f"{k} x{v}" for k, v in sc.items()) if sc else "đang kết nối"
         print(
-            f"[{em:02d}:{es:02d} / {tm:02d}:{ts:02d}] {accel} tạm hết slot (vòng {round_num}), "
-            f"tự động thử lại sau {sleep_s}s... (nhấn Ctrl+C để hủy)",
+            f"[{em:02d}:{es:02d} / {tm:02d}:{ts:02d}] Đang đua song song {racing} acc cho {accel} "
+            f"({attempts} lượt: {st_txt}) - nhấn Ctrl+C để hủy",
             file=sys.stderr,
         )
 
-    return _on_retry
+    return _on_progress
 
 
 # -------------------- Account & Broker Commands --------------------
@@ -271,7 +277,7 @@ def cmd_new(args: argparse.Namespace) -> int:
         tpu=args.tpu,
         high_mem=args.high_mem,
         wait_seconds=wait_sec,
-        retry_cb=_make_retry_cb(accel, args.json),
+        progress_cb=_make_alloc_progress_cb(accel, args.json),
     )
     if args.json:
         _print_json(sess)
@@ -428,7 +434,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         tpu=args.tpu,
         high_mem=args.high_mem,
         wait_seconds=wait_sec,
-        retry_cb=_make_retry_cb(accel, args.json),
+        progress_cb=_make_alloc_progress_cb(accel, args.json),
     )
     sess_id = str(sess["session_id"])
     created_name = str(sess["session_name"])

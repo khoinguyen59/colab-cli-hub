@@ -4,7 +4,7 @@
 
 - **Không phụ thuộc thư viện ngoài** (chỉ dùng Python chuẩn `>= 3.10`).
 - **Giữ nguyên cú pháp `google-colab-cli`:** `new`, `sessions`, `status`, `usage`, `exec`, `run`, `repl`, `install`, `ls`, `upload`, `download`, `rm`, `edit`, `stop`, `version` *(khi chỉ có 1 phiên đang chạy có thể bỏ `-s`)*.
-- **Tự động treo chờ GPU khan hiếm:** với `A100`, `H100`, `G4`, lệnh mặc định tự treo chờ và thử lại tối đa **10 phút (`10m`)** trước khi dừng (và hỗ trợ tùy chỉnh tự do bằng `--wait`).
+- **Đua song song liên tục cho GPU khan hiếm:** với `A100`, `H100`, `G4`, hệ thống tự động xếp hàng liên tục trên nhiều tài khoản cùng lúc tối đa **10 phút (`10m`)**, giữ cố định mã xếp hàng (`nbh`), tài khoản nào có máy trước sẽ lấy ngay và dừng các tài khoản còn lại (có thể tùy chỉnh thời gian bằng `--wait`).
 - **Tích hợp sẵn cho AI Agent:** kèm `SKILL.md`, `AGENTS.md` và **MCP Server (`colab-mcp`)**.
 - **Hỗ trợ file nặng hàng GB:** tải checkpoint/notebook kết quả `> 50 MB` trực tiếp từ Colab về máy (`colab download --direct`) không đi qua máy chủ trung gian.
 

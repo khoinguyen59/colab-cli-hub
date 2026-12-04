@@ -185,7 +185,7 @@ class ColabHubClient:
         hdr = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "colab-cli-hub/1.1.0",
+            "User-Agent": "colab-cli-hub/1.2.0",
         }
         if content_type:
             hdr["Content-Type"] = content_type
@@ -258,62 +258,81 @@ class ColabHubClient:
         tpu: str | None = None,
         high_mem: bool = False,
         wait_seconds: int | str | None = None,
-        retry_cb: Callable[[int, float, int, int, str], None] | None = None,
+        progress_cb: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         if gpu and tpu:
             raise ColabHubError("Không thể chọn đồng thời cả `--gpu` và `--tpu`.")
         accel = (gpu or tpu or "CPU").strip().upper()
         total_budget = parse_wait_seconds(wait_seconds, accel)
 
-        # Split long waits (e.g. 600s for A100/H100/G4) into safe HTTP rounds <= 60s
-        # so gateway/proxy idle timeouts never break the connection, while retrying on HTTP 503.
-        t_start = time.monotonic()
-        deadline = t_start + total_budget
-        round_num = 0
-        last_err: ColabHubError | None = None
+        payload = {
+            "session_name": session_name,
+            "gpu": accel,
+            "high_mem": bool(high_mem),
+            "wait_seconds": int(total_budget),
+        }
 
-        while True:
-            round_num += 1
-            remaining = max(1, int(deadline - time.monotonic()))
-            per_round_wait = min(remaining, 60 if total_budget > 125 else min(remaining, 125))
-            http_timeout = max(180, per_round_wait * 3 + 30)
+        # Preferred path: server-side continuous parallel allocation job (/v1/sessions/jobs)
+        # Keeps 1 fixed nbh per account for the full duration (e.g. 10m) with zero proxy timeout.
+        try:
+            started = self._request_json("POST", "/v1/sessions/jobs", payload, timeout=30)
+            job = started.get("job") or started
+            job_id = str(job.get("job_id") or "")
+        except ColabHubError as exc:
+            if exc.status_code != 404:
+                raise
+            # Graceful fallback for older Broker servers without /v1/sessions/jobs
+            res = self._request_json("POST", "/v1/sessions", payload, timeout=max(180, total_budget + 60))
+            return res.get("session") or res
 
-            try:
-                res = self._request_json(
-                    "POST",
-                    "/v1/sessions",
-                    {
-                        "session_name": session_name,
-                        "gpu": accel,
-                        "high_mem": bool(high_mem),
-                        "wait_seconds": int(per_round_wait),
-                    },
-                    timeout=http_timeout,
-                )
-                sess = res.get("session") or res
-                sess["total_elapsed_sec"] = round(time.monotonic() - t_start, 1)
-                sess["wait_rounds"] = round_num
-                return sess
-            except ColabHubError as exc:
-                last_err = exc
-                # Retry ONLY temporary capacity / gateway errors (502, 503, 504)
-                if exc.status_code not in (502, 503, 504):
-                    raise
-                elapsed = time.monotonic() - t_start
-                rem_after = deadline - time.monotonic()
-                if rem_after <= 5:
+        if not job_id:
+            raise ColabHubError("Broker không trả về job_id hợp lệ khi tạo hàng đợi cấp GPU.")
+
+        qjob = urllib.parse.quote(job_id, safe="")
+        last_report_ts = 0.0
+        last_sig = ""
+        poll_failures = 0
+
+        try:
+            while True:
+                status = str(job.get("status") or "")
+                if status == "succeeded" and job.get("session"):
+                    sess = dict(job["session"])
+                    sess.setdefault("total_elapsed_sec", job.get("elapsed_sec"))
+                    return sess
+                if status == "failed":
                     raise ColabHubError(
-                        f"Hết thời gian chờ cấp phát {accel} sau {int(elapsed)}s ({round_num} vòng thử). "
-                        f"Chi tiết cuối: {exc.message}",
-                        status_code=exc.status_code,
-                    ) from exc
-                sleep_s = min(10, max(3, int(rem_after)))
-                if retry_cb:
-                    retry_cb(round_num, elapsed, total_budget, sleep_s, exc.message)
-                time.sleep(sleep_s)
+                        str(job.get("error") or f"Không cấp được '{accel}' lúc này."),
+                        status_code=int(job.get("status_code") or 503),
+                    )
+                if status == "cancelled":
+                    raise ColabHubError("Yêu cầu cấp GPU đã bị hủy.", status_code=499)
 
-        assert last_err is not None
-        raise last_err
+                now = time.monotonic()
+                sig = f"{job.get('racing_active')}|{job.get('status_counts')}"
+                if progress_cb and (now - last_report_ts >= 6.0 or (sig != last_sig and now - last_report_ts >= 2.0)):
+                    progress_cb(job)
+                    last_report_ts = now
+                    last_sig = sig
+
+                time.sleep(2.0)
+                try:
+                    polled = self._request_json("GET", f"/v1/sessions/jobs/{qjob}", timeout=30)
+                    job = polled.get("job") or polled
+                    poll_failures = 0
+                except ColabHubError as exc:
+                    if exc.status_code in (401, 403, 404):
+                        raise
+                    poll_failures += 1
+                    if poll_failures >= 10:
+                        raise
+                    time.sleep(2.0)
+        except KeyboardInterrupt:
+            try:
+                self._request_json("DELETE", f"/v1/sessions/jobs/{qjob}", timeout=10)
+            except Exception:
+                pass
+            raise
 
     def exec(
         self,
@@ -425,7 +444,7 @@ class ColabHubClient:
             target = target / fname
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.1.0"}, method="GET")
+        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.2.0"}, method="GET")
         downloaded = 0
         last_exc: Exception | None = None
         for attempt in range(4):

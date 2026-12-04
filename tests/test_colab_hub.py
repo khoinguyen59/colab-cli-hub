@@ -119,25 +119,47 @@ class TestColabHubStandardized(unittest.TestCase):
         with self.assertRaises(ColabHubError):
             parse_wait_seconds("invalid-time", "A100")
 
-    def test_create_session_retries_503_and_stops_on_403(self) -> None:
+    def test_create_session_polls_continuous_job_and_cancels_on_ctrl_c(self) -> None:
         client = ColabHubClient(base_url="https://example.invalid", api_key="ck_test")
-        calls = {"n": 0}
+        calls: list[tuple[str, str]] = []
 
-        def _flaky_req(*_args, **_kwargs):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise ColabHubError("HTTP 503: busy", status_code=503)
-            return {"session": {"session_id": "s_ok", "session_name": "a100-job", "gpu": "A100"}}
+        def _job_req(method: str, path: str, *_args, **_kwargs):
+            calls.append((method, path))
+            if method == "POST" and path == "/v1/sessions/jobs":
+                return {
+                    "ok": True,
+                    "job": {
+                        "job_id": "j_1234",
+                        "status": "running",
+                        "elapsed_sec": 0.1,
+                        "wait_seconds": 600,
+                        "racing_total": 3,
+                        "attempts_total": 0,
+                        "status_counts": {"waiting": 3},
+                    },
+                }
+            if method == "GET" and path == "/v1/sessions/jobs/j_1234":
+                return {
+                    "ok": True,
+                    "job": {
+                        "job_id": "j_1234",
+                        "status": "succeeded",
+                        "elapsed_sec": 4.2,
+                        "wait_seconds": 600,
+                        "session": {"session_id": "s_ok", "session_name": "a100-job", "gpu": "A100"},
+                    },
+                }
+            raise AssertionError(f"Unexpected call: {method} {path}")
 
         with (
-            patch.object(client, "_request_json", side_effect=_flaky_req),
+            patch.object(client, "_request_json", side_effect=_job_req),
             patch("colab_hub.client.time.sleep", return_value=None),
         ):
             sess = client.create_session(session_name="a100-job", gpu="A100", wait_seconds=600)
         self.assertEqual(sess["session_id"], "s_ok")
-        self.assertEqual(sess["wait_rounds"], 2)
+        self.assertEqual(calls, [("POST", "/v1/sessions/jobs"), ("GET", "/v1/sessions/jobs/j_1234")])
 
-        # 403 must NOT retry
+        # 403 must NOT poll or retry
         with patch.object(
             client, "_request_json", side_effect=ColabHubError("HTTP 403: forbidden", status_code=403)
         ) as m_req:
@@ -145,6 +167,23 @@ class TestColabHubStandardized(unittest.TestCase):
                 client.create_session(gpu="A100", wait_seconds=600)
             self.assertEqual(ctx.exception.status_code, 403)
             self.assertEqual(m_req.call_count, 1)
+
+        # KeyboardInterrupt during polling must send DELETE /v1/sessions/jobs/<id>
+        cancel_calls: list[tuple[str, str]] = []
+
+        def _cancel_req(method: str, path: str, *_args, **_kwargs):
+            cancel_calls.append((method, path))
+            if method == "POST":
+                return {"ok": True, "job": {"job_id": "j_9999", "status": "running"}}
+            return {"ok": True, "job": {"job_id": "j_9999", "status": "cancelled"}}
+
+        with (
+            patch.object(client, "_request_json", side_effect=_cancel_req),
+            patch("colab_hub.client.time.sleep", side_effect=KeyboardInterrupt),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                client.create_session(gpu="A100", wait_seconds=600)
+        self.assertIn(("DELETE", "/v1/sessions/jobs/j_9999"), cancel_calls)
 
     def test_removed_legacy_aliases_rejected(self) -> None:
         parser = build_parser()
