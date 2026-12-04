@@ -185,7 +185,7 @@ class ColabHubClient:
         hdr = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "colab-cli-hub/1.2.0",
+            "User-Agent": "colab-cli-hub/1.3.0",
         }
         if content_type:
             hdr["Content-Type"] = content_type
@@ -444,7 +444,7 @@ class ColabHubClient:
             target = target / fname
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.2.0"}, method="GET")
+        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.3.0"}, method="GET")
         downloaded = 0
         last_exc: Exception | None = None
         for attempt in range(4):
@@ -781,3 +781,80 @@ class ColabHubClient:
             "stdout": clean_stdout,
             "stderr": res.get("stderr") or "",
         }
+
+    # -------------------- Google Drive 30 TB Vault & Overnight Background Jobs --------------------
+
+    def save_to_drive(
+        self,
+        session_ref: str,
+        remote_paths: list[str],
+        *,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload files/folders directly from Colab to the public 30 TB Google Drive vault and return links."""
+        qref = urllib.parse.quote(session_ref, safe="")
+        return self._request_json(
+            "POST",
+            f"/v1/sessions/{qref}/save",
+            {"remote_paths": list(remote_paths), "label": label},
+            timeout=1860,
+        )
+
+    def list_artifacts(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        qs = urllib.parse.urlencode({"limit": int(limit)})
+        res = self._request_json("GET", f"/v1/artifacts?{qs}", timeout=30)
+        return list(res.get("artifacts") or [])
+
+    def submit_job(
+        self,
+        session_ref: str,
+        *,
+        job_type: str = "script",
+        label: str | None = None,
+        local_file: str | Path | None = None,
+        remote_path: str | None = None,
+        shell_cmd: str | None = None,
+        save_paths: list[str] | None = None,
+        auto_stop: bool = False,
+        sync_interval_minutes: int = 0,
+        script_args: list[str] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "session": session_ref,
+            "job_type": job_type,
+            "label": label,
+            "remote_path": remote_path,
+            "shell_cmd": shell_cmd,
+            "save_paths": list(save_paths or []),
+            "auto_stop": bool(auto_stop),
+            "sync_interval_minutes": int(sync_interval_minutes or 0),
+            "script_args": list(script_args or []),
+        }
+        if local_file is not None:
+            lp = Path(local_file)
+            if not lp.is_file():
+                raise ColabHubError(f"Không tìm thấy file cục bộ: '{lp}'")
+            raw = lp.read_bytes()
+            if len(raw) > MAX_INLINE_BYTES:
+                raise ColabHubError(f"File '{lp.name}' vượt giới hạn 50 MB cho upload inline.")
+            payload["content_base64"] = base64.b64encode(raw).decode("ascii")
+            payload["filename"] = lp.name
+            if not label:
+                payload["label"] = lp.name
+        res = self._request_json("POST", "/v1/jobs", payload, timeout=180)
+        return res.get("job") or res
+
+    def list_jobs(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        qs = urllib.parse.urlencode({"limit": int(limit)})
+        res = self._request_json("GET", f"/v1/jobs?{qs}", timeout=30)
+        return list(res.get("jobs") or [])
+
+    def get_job(self, job_id: str) -> dict[str, Any]:
+        qjob = urllib.parse.quote(job_id, safe="")
+        res = self._request_json("GET", f"/v1/jobs/{qjob}", timeout=30)
+        return res.get("job") or res
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        qjob = urllib.parse.quote(job_id, safe="")
+        res = self._request_json("DELETE", f"/v1/jobs/{qjob}", timeout=45)
+        return res.get("job") or res

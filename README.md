@@ -252,7 +252,53 @@ colab version
 
 ---
 
-## 5. Quy trình chuẩn khi Train Dataset nặng (ví dụ `.zip` 7 GB) và Lưu Checkpoint
+## 5. Chạy treo xuyên đêm (tắt máy đi ngủ) và Lưu kết quả lên Google Drive 30 TB (`submit`, `jobs`, `save`, `artifacts`)
+
+Khi cần chạy huấn luyện hoặc chạy file notebook kéo dài nhiều giờ và muốn **tắt máy tính đi ngủ**, VPS Broker sẽ tự giữ phiên Colab (`keepalive` định kỳ mỗi 15 phút), theo dõi tiến trình, tự đẩy toàn bộ notebook kết quả (`.ipynb`), log, data và checkpoint nặng trực tiếp từ Colab lên **kho Google Drive 30 TB** (không tốn đĩa VPS), lưu sẵn **link Google Drive công khai** để sáng hôm sau bạn mở máy tính là vào tải về ngay.
+
+### Gửi script Python chạy xuyên đêm (tự lưu checkpoint lên Drive và tự tắt GPU khi xong)
+```bash
+colab submit --gpu L4 -s train-dem -f ./train.py --save /content/checkpoints /content/metrics.json --sync-every 30 --auto-stop
+```
+
+### Gửi file Notebook (`.ipynb`) chạy xuyên đêm (tự lưu file `.ipynb` kết quả + checkpoint lên Drive)
+```bash
+colab submit --gpu L4 -s nb-dem -f ./train_model.ipynb --save /content/checkpoints --auto-stop
+```
+
+### Gửi job chạy xuyên đêm trên phiên Colab đã mở sẵn
+```bash
+colab submit -s train1 -f ./train.py --save /content/outputs --auto-stop
+```
+
+### Xem danh sách tất cả job chạy xuyên đêm và link Google Drive
+```bash
+colab jobs
+```
+
+### Xem chi tiết log mới nhất và link tải từng file của 1 job
+```bash
+colab jobs bg_xxxxxxxx
+```
+
+### Hủy 1 job đang chạy nền
+```bash
+colab jobs bg_xxxxxxxx --cancel
+```
+
+### Đẩy ngay file/thư mục bất kỳ từ Colab lên Google Drive 30 TB để lấy link tải công khai
+```bash
+colab save -s train1 /content/checkpoints/best_model.pt /content/bai_tap_ket_qua.ipynb --label ket-qua-v1
+```
+
+### Xem lại toàn bộ link Google Drive kết quả đã lưu của bạn
+```bash
+colab artifacts
+```
+
+---
+
+## 6. Quy trình chuẩn khi Train Dataset nặng (ví dụ `.zip` 7 GB) và Lưu Checkpoint
 
 **Không dùng** `colab upload` cho dataset `> 50 MB` (giới hạn `50 MB` qua proxy). Hãy tải trực tiếp bằng mạng tốc độ cao của Google Colab (`200-500 MB/s`).
 
@@ -331,7 +377,7 @@ colab stop -s train1
 
 ---
 
-## 6. Tích hợp cho AI Coding Agents (Antigravity, Claude Code, Cursor, Codex...)
+## 7. Tích hợp cho AI Coding Agents (Antigravity, Claude Code, Cursor, Codex...)
 
 ### Cách 1: Dùng `SKILL.md` và `AGENTS.md` (khuyên dùng nhất)
 1. Cài đặt CLI:
@@ -358,11 +404,11 @@ Nếu đã chạy `colab login` trước đó, chỉ cần cấu hình đúng 1 
 *(Hoặc truyền `COLAB_HUB_KEY` qua `env` nếu chưa chạy `colab login`.)*
 
 Danh sách MCP tools:
-`colab_status`, `colab_usage`, `colab_sessions`, `colab_new`, `colab_exec`, `colab_install`, `colab_ls`, `colab_upload`, `colab_download`, `colab_rm`, `colab_keepalive`, `colab_stop`.
+`colab_status`, `colab_usage`, `colab_sessions`, `colab_new`, `colab_exec`, `colab_install`, `colab_ls`, `colab_upload`, `colab_download`, `colab_rm`, `colab_keepalive`, `colab_stop`, `colab_save`, `colab_artifacts`, `colab_submit`, `colab_jobs`.
 
 ---
 
-## 7. Xử lý lỗi thường gặp (Troubleshooting)
+## 8. Xử lý lỗi thường gặp (Troubleshooting)
 
 | Lỗi | Nguyên nhân và Cách xử lý |
 | :--- | :--- |
@@ -375,7 +421,7 @@ Danh sách MCP tools:
 
 ---
 
-## 8. Bảo mật
+## 9. Bảo mật
 - **Không bao giờ** commit `~/.colab-hub/config.json` hay chia sẻ `ck_live_...` lên GitHub.
 - Mỗi API Key bị cách ly hoàn toàn: chỉ nhìn thấy và điều khiển được các phiên do chính Key đó tạo ra.
 - Repo này chỉ chứa mã nguồn Client và MCP thuần túy - không chứa khóa truy cập, IP máy chủ, SSH key hay tài khoản Google nào.

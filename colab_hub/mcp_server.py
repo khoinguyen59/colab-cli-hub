@@ -173,6 +173,67 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "colab_save",
+        "description": "Đẩy trực tiếp file/thư mục (checkpoint nặng, data, .ipynb) từ Colab lên Google Drive 30 TB và trả về link tải công khai.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Tên phiên (bỏ trống nếu chỉ có 1 phiên)"},
+                "remote_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Danh sách file/thư mục trên Colab cần lưu lên Drive",
+                },
+                "label": {"type": "string", "description": "Tên thư mục gợi nhớ trên Drive"},
+            },
+            "required": ["remote_paths"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_artifacts",
+        "description": "Liệt kê tất cả link Google Drive kết quả đã lưu của API Key hiện tại.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Số bản ghi tối đa", "default": 30},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_submit",
+        "description": "Gửi job chạy treo xuyên đêm trên Colab (VPS tự giữ phiên keepalive, tự lưu notebook/log/checkpoint lên Google Drive 30 TB khi xong, tùy chọn auto_stop).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Tên phiên Colab đang chạy (bỏ trống nếu chỉ có 1 phiên)"},
+                "job_type": {"type": "string", "description": "script | notebook | shell", "default": "script"},
+                "local_file": {"type": "string", "description": "Đường dẫn file .py/.ipynb cục bộ"},
+                "remote_path": {"type": "string", "description": "Đường dẫn file đã có sẵn trên Colab"},
+                "shell_cmd": {"type": "string", "description": "Lệnh bash khi job_type=shell"},
+                "save_paths": {"type": "array", "items": {"type": "string"}, "description": "File/thư mục trên Colab cần lưu lên Google Drive"},
+                "sync_interval_minutes": {"type": "integer", "description": "Đồng bộ định kỳ mỗi N phút (0 = chỉ lưu lúc xong)", "default": 0},
+                "auto_stop": {"type": "boolean", "description": "Tự tắt GPU sau khi lưu Drive thành công", "default": False},
+                "label": {"type": "string", "description": "Tên gợi nhớ cho job"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "colab_jobs",
+        "description": "Xem danh sách hoặc chi tiết job chạy xuyên đêm kèm link tải Google Drive và log gần nhất.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Mã job cụ thể (bỏ trống để liệt kê tất cả)"},
+                "cancel": {"type": "boolean", "description": "Đặt true để hủy job đang chạy", "default": False},
+                "limit": {"type": "integer", "description": "Số job tối đa khi liệt kê", "default": 30},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -248,6 +309,31 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "colab_stop":
         sess = client.resolve_session(args.get("session"))
         return client.stop_session(sess)
+    if name == "colab_save":
+        sess = client.resolve_session(args.get("session"))
+        return client.save_to_drive(sess, list(args.get("remote_paths") or []), label=args.get("label"))
+    if name == "colab_artifacts":
+        return {"ok": True, "artifacts": client.list_artifacts(limit=int(args.get("limit") or 30))}
+    if name == "colab_submit":
+        sess = client.resolve_session(args.get("session"))
+        return client.submit_job(
+            sess,
+            job_type=str(args.get("job_type") or "script"),
+            label=args.get("label"),
+            local_file=args.get("local_file"),
+            remote_path=args.get("remote_path"),
+            shell_cmd=args.get("shell_cmd"),
+            save_paths=list(args.get("save_paths") or []),
+            auto_stop=bool(args.get("auto_stop", False)),
+            sync_interval_minutes=int(args.get("sync_interval_minutes") or 0),
+        )
+    if name == "colab_jobs":
+        jid = args.get("job_id")
+        if jid:
+            if bool(args.get("cancel", False)):
+                return client.cancel_job(str(jid))
+            return client.get_job(str(jid))
+        return {"ok": True, "jobs": client.list_jobs(limit=int(args.get("limit") or 30))}
     raise ColabHubError(f"Tool không được hỗ trợ: {name}")
 
 

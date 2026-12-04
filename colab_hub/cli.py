@@ -713,6 +713,182 @@ def cmd_edit(args: argparse.Namespace) -> int:
         return 0
 
 
+# -------------------- 30 TB Google Drive Save & Overnight Background Jobs --------------------
+
+
+def cmd_save(args: argparse.Namespace) -> int:
+    client = ColabHubClient(args.url, args.key)
+    sess_ref = client.resolve_session(args.session)
+    if not args.json:
+        print(
+            f"Đang đẩy trực tiếp từ Colab ({sess_ref}) lên Google Drive 30 TB (không qua đĩa VPS)...",
+            file=sys.stderr,
+        )
+    res = client.save_to_drive(sess_ref, args.paths, label=args.label)
+    if args.json:
+        _print_json(res)
+        return 0
+    print(f"Đã lưu thành công lên Google Drive (Artifact: {res.get('artifact_id')})!")
+    print(f"  Link thư mục công khai: {res.get('folder_url')}")
+    print(f"  Tổng dung lượng:        {_fmt_size(int(res.get('total_bytes') or 0))} ({res.get('file_count', 0)} file)")
+    for f in res.get("files") or []:
+        print(f"  - {f.get('name')} ({_fmt_size(int(f.get('size_bytes') or 0))}): {f.get('view_url')}")
+    for w in res.get("warnings") or []:
+        print(f"  [Cảnh báo] {w}", file=sys.stderr)
+    return 0
+
+
+def cmd_artifacts(args: argparse.Namespace) -> int:
+    client = ColabHubClient(args.url, args.key)
+    items = client.list_artifacts(limit=args.limit)
+    if args.json:
+        _print_json({"ok": True, "artifacts": items})
+        return 0
+    if not items:
+        print("Chưa có kết quả nào được lưu lên Google Drive.")
+        return 0
+    for it in items:
+        print(
+            f"- [{it['artifact_id']}] {it['label']} | {it['file_count']} file "
+            f"({_fmt_size(int(it.get('total_bytes') or 0))}) | {str(it.get('created_at') or '')[:19]}"
+        )
+        print(f"  Folder: {it.get('folder_url')}")
+        for f in (it.get("files") or [])[:5]:
+            print(f"    * {f.get('name')} ({_fmt_size(int(f.get('size_bytes') or 0))}): {f.get('view_url')}")
+    return 0
+
+
+def cmd_submit(args: argparse.Namespace) -> int:
+    if args.gpu and args.tpu:
+        raise ColabHubError("Không thể chọn đồng thời cả `--gpu` và `--tpu`.")
+
+    client = ColabHubClient(args.url, args.key)
+
+    # Determine job_type and inputs
+    if args.shell:
+        job_type = "shell"
+        local_file = None
+        remote_path = None
+        shell_cmd = args.shell
+    elif args.file:
+        lp = Path(args.file)
+        if not lp.is_file():
+            raise ColabHubError(f"Không tìm thấy file cục bộ: '{lp}'")
+        job_type = "notebook" if lp.suffix.lower() == ".ipynb" else "script"
+        local_file = lp
+        remote_path = None
+        shell_cmd = None
+    elif args.remote_file:
+        job_type = "notebook" if args.remote_file.lower().endswith(".ipynb") else "script"
+        local_file = None
+        remote_path = args.remote_file
+        shell_cmd = None
+    else:
+        raise ColabHubError("Cần chỉ định `-f <file.py|.ipynb>`, `--remote-file <path>`, hoặc `--shell <cmd>`.")
+
+    # Allocate a fresh GPU session if --gpu or --tpu was requested and session does not exist yet
+    if args.gpu or args.tpu:
+        accel = (args.gpu or args.tpu or "CPU").strip().upper()
+        wait_sec = parse_wait_seconds(args.wait, accel)
+        sname = args.session or f"job-{secrets.token_hex(3)}"
+        if not args.json:
+            print(f"Đang cấp phát {accel} cho job chạy xuyên đêm '{sname}' (chờ tối đa {_fmt_duration(wait_sec)})...", file=sys.stderr)
+        sess = client.create_session(
+            session_name=sname,
+            gpu=args.gpu,
+            tpu=args.tpu,
+            high_mem=args.high_mem,
+            wait_seconds=wait_sec,
+            progress_cb=_make_alloc_progress_cb(accel, args.json),
+        )
+        sess_ref = str(sess["session_name"])
+    else:
+        sess_ref = client.resolve_session(args.session)
+
+    extra_args = list(args.script_args or [])
+    if extra_args and extra_args[0] == "--":
+        extra_args = extra_args[1:]
+
+    job = client.submit_job(
+        sess_ref,
+        job_type=job_type,
+        label=args.label,
+        local_file=local_file,
+        remote_path=remote_path,
+        shell_cmd=shell_cmd,
+        save_paths=args.save or [],
+        auto_stop=args.auto_stop,
+        sync_interval_minutes=args.sync_every,
+        script_args=extra_args,
+    )
+    if args.json:
+        _print_json({"ok": True, "job": job})
+        return 0
+    print(f"Đã gửi job chạy xuyên đêm thành công! Bạn có thể tắt máy tính đi ngủ.")
+    print(f"  Job ID:       {job['job_id']}")
+    print(f"  Phiên Colab:  {job['session_name']} ({job.get('gpu')})")
+    print(f"  Loại job:     {job['job_type']} ({job['label']})")
+    print(f"  Auto-stop:    {'Có (tự tắt GPU sau khi lưu Drive xong)' if job.get('auto_stop') else 'Không'}")
+    if job.get("sync_interval_minutes"):
+        print(f"  Đồng bộ định kỳ: mỗi {job['sync_interval_minutes']} phút lên Google Drive")
+    if job.get("folder_url"):
+        print(f"  Link Google Drive (sẽ tự đẩy kết quả vào đây): {job['folder_url']}")
+    print(f"  Kiểm tra lại khi mở máy: colab jobs {job['job_id']}")
+    return 0
+
+
+def cmd_jobs(args: argparse.Namespace) -> int:
+    client = ColabHubClient(args.url, args.key)
+    if args.job_id:
+        if args.cancel:
+            job = client.cancel_job(args.job_id)
+            if args.json:
+                _print_json({"ok": True, "job": job})
+            else:
+                print(f"Đã dừng job '{job['job_id']}' (trạng thái: {job['status']}).")
+            return 0
+        job = client.get_job(args.job_id)
+        if args.json:
+            _print_json({"ok": True, "job": job})
+            return 0
+        print(f"Job ID:       {job['job_id']} ({job['status']})")
+        print(f"Tên:          {job['label']} ({job['job_type']})")
+        print(f"Phiên:        {job['session_name']} ({job.get('gpu')}) | Auto-stop: {'Có' if job.get('auto_stop') else 'Không'}")
+        print(f"Bắt đầu:      {job.get('started_at')}")
+        if job.get("finished_at"):
+            print(f"Kết thúc:     {job.get('finished_at')} (exit_code={job.get('exit_code')})")
+        if job.get("folder_url"):
+            print(f"Link Drive:   {job['folder_url']}")
+        if job.get("error"):
+            print(f"Ghi chú/Lỗi:  {job['error']}")
+        art = job.get("artifact") or {}
+        files = art.get("files") or []
+        if files:
+            print("File đã lưu trên Google Drive:")
+            for f in files:
+                print(f"  - {f.get('name')} ({_fmt_size(int(f.get('size_bytes') or 0))}): {f.get('view_url')}")
+        if job.get("log_tail"):
+            print("\n--- Log gần nhất ---")
+            print(job["log_tail"])
+        return 0
+
+    jobs = client.list_jobs(limit=args.limit)
+    if args.json:
+        _print_json({"ok": True, "jobs": jobs})
+        return 0
+    if not jobs:
+        print("Chưa có job chạy nền xuyên đêm nào.")
+        return 0
+    print(f"{'JOB ID':<12} {'STATUS':<11} {'GPU':<7} {'SESSION':<14} {'LABEL':<22} DRIVE LINK")
+    print("-" * 100)
+    for j in jobs:
+        print(
+            f"{j['job_id']:<12} {j['status']:<11} {str(j.get('gpu') or '-'):<7} "
+            f"{str(j.get('session_name') or '')[:14]:<14} {str(j.get('label') or '')[:22]:<22} {j.get('folder_url') or '-'}"
+        )
+    return 0
+
+
 # -------------------- Argument Parser --------------------
 
 
@@ -857,7 +1033,56 @@ def build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("remote_path", help="Đường dẫn file trên Colab")
     p_edit.set_defaults(func=cmd_edit)
 
-    # 5. Utility
+    # 5. Google Drive 30 TB Vault & Overnight Jobs
+    p_save = sub.add_parser(
+        "save",
+        parents=[common],
+        help="Đẩy thẳng file/thư mục (checkpoint, data, .ipynb) từ Colab lên Google Drive 30 TB và trả về link tải",
+    )
+    p_save.add_argument("-s", "--session", default=None, help="Tên phiên (bỏ trống nếu chỉ có 1 phiên đang chạy)")
+    p_save.add_argument("--label", default=None, help="Tên thư mục gợi nhớ trên Google Drive")
+    p_save.add_argument("paths", nargs="+", help="Các đường dẫn file/thư mục trên Colab cần lưu lên Drive")
+    p_save.set_defaults(func=cmd_save)
+
+    p_art = sub.add_parser(
+        "artifacts",
+        parents=[common],
+        help="Xem danh sách toàn bộ link Google Drive kết quả đã lưu của API Key",
+    )
+    p_art.add_argument("--limit", type=int, default=30, help="Số bản ghi tối đa (mặc định 30)")
+    p_art.set_defaults(func=cmd_artifacts)
+
+    p_sub = sub.add_parser(
+        "submit",
+        parents=[common],
+        help="Gửi job chạy treo xuyên đêm (tắt máy đi ngủ -> VPS tự giữ phiên, tự lưu kết quả lên Google Drive 30 TB)",
+    )
+    p_sub.add_argument("-s", "--session", default=None, help="Tên phiên Colab (đang chạy hoặc tên mới khi kèm --gpu/--tpu)")
+    p_sub.add_argument("-g", "--gpu", default=None, help="Tự tạo phiên GPU mới trước khi chạy (T4, L4, G4, A100, H100)")
+    p_sub.add_argument("--tpu", default=None, help="Tự tạo phiên TPU mới trước khi chạy (v5e1, v6e1)")
+    p_sub.add_argument("--high-mem", action="store_true", help="Yêu cầu High-RAM khi tạo phiên mới")
+    p_sub.add_argument("--wait", default=None, help="Thời gian chờ cấp GPU nếu kèm --gpu/--tpu (mặc định 10m cho A100/H100/G4)")
+    p_sub.add_argument("-f", "--file", default=None, help="File cục bộ .py, .sh hoặc .ipynb cần chạy xuyên đêm")
+    p_sub.add_argument("--remote-file", default=None, help="File .py hoặc .ipynb đã có sẵn trên Colab")
+    p_sub.add_argument("--shell", default=None, help="Lệnh bash cần chạy xuyên đêm (thay cho -f)")
+    p_sub.add_argument("--save", nargs="+", default=[], help="Các file/thư mục trên Colab cần tự động đẩy lên Google Drive khi xong")
+    p_sub.add_argument("--sync-every", type=int, default=0, help="Tự động đồng bộ checkpoint lên Drive mỗi N phút (0 = chỉ lưu khi xong)")
+    p_sub.add_argument("--auto-stop", action="store_true", help="Tự động tắt giải phóng GPU sau khi lưu kết quả lên Drive thành công")
+    p_sub.add_argument("--label", default=None, help="Tên gợi nhớ cho job và thư mục Drive")
+    p_sub.add_argument("script_args", nargs=argparse.REMAINDER, help="Tham số truyền thêm cho script .py")
+    p_sub.set_defaults(func=cmd_submit)
+
+    p_jobs = sub.add_parser(
+        "jobs",
+        parents=[common],
+        help="Xem trạng thái các job chạy xuyên đêm và lấy link tải kết quả Google Drive",
+    )
+    p_jobs.add_argument("job_id", nargs="?", default=None, help="Mã job cụ thể (bỏ trống để xem toàn bộ danh sách)")
+    p_jobs.add_argument("--cancel", action="store_true", help="Dừng job đang chạy")
+    p_jobs.add_argument("--limit", type=int, default=30, help="Số job hiển thị tối đa (mặc định 30)")
+    p_jobs.set_defaults(func=cmd_jobs)
+
+    # 6. Utility
     p_ver = sub.add_parser("version", parents=[common], help="Xem phiên bản colab-cli-hub")
     p_ver.set_defaults(func=cmd_version)
 

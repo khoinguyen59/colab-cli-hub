@@ -76,7 +76,29 @@ Or run one-shot with automatic GPU cleanup:
 colab run --gpu T4 --output ./notebook_executed.ipynb ./notebook.ipynb
 ```
 
-### 5. Run long training scripts (`> 5 min`) in background (`nohup`)
+### 5. Run overnight unattended jobs (user can shut down PC -> auto-keepalive -> auto-save to 30 TB Google Drive)
+Submit a `.py` script or `.ipynb` notebook to run overnight with automatic Google Drive link archival and optional `--auto-stop`:
+```bash
+colab submit --gpu L4 -s <project-job> -f ./train.py --save /content/checkpoints /content/metrics.json --sync-every 30 --auto-stop
+```
+Check overnight job status, recent logs, and Google Drive download links:
+```bash
+colab jobs
+```
+Inspect a specific job and its saved Google Drive file links:
+```bash
+colab jobs <job_id>
+```
+Or immediately push any output file/directory (checkpoints, `.ipynb`, data) from an active session straight to the 30 TB Google Drive vault and get a public download link:
+```bash
+colab save -s <project-job> /content/checkpoints/best.pt /content/result.ipynb --label run-v1
+```
+List all previously saved Google Drive links:
+```bash
+colab artifacts
+```
+
+### 6. Run long training scripts (`> 5 min`) manually in background (`nohup`)
 Start background job:
 ```bash
 colab exec -s <project-job> --shell "nohup python3 /content/train.py > /content/train.log 2>&1 < /dev/null & echo PID=\$!"

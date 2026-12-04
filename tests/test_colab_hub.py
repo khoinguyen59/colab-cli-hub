@@ -88,6 +88,27 @@ class TestColabHubStandardized(unittest.TestCase):
         self.assertTrue(parser.parse_args(["status", "--json"]).json)
         self.assertTrue(parser.parse_args(["new", "--gpu", "L4", "--json"]).json)
 
+        # save, artifacts, submit, jobs
+        a_save = parser.parse_args(["save", "-s", "job1", "/content/a.pt", "/content/out", "--label", "run1"])
+        self.assertEqual(a_save.command, "save")
+        self.assertEqual(a_save.paths, ["/content/a.pt", "/content/out"])
+        self.assertEqual(a_save.label, "run1")
+
+        self.assertEqual(parser.parse_args(["artifacts", "--limit", "10"]).limit, 10)
+
+        a_sub = parser.parse_args(
+            ["submit", "--gpu", "L4", "-f", "train.py", "--save", "/content/ckpt", "--sync-every", "30", "--auto-stop"]
+        )
+        self.assertEqual(a_sub.command, "submit")
+        self.assertEqual(a_sub.gpu, "L4")
+        self.assertEqual(a_sub.save, ["/content/ckpt"])
+        self.assertEqual(a_sub.sync_every, 30)
+        self.assertTrue(a_sub.auto_stop)
+
+        a_jobs = parser.parse_args(["jobs", "bg_1234", "--cancel"])
+        self.assertEqual(a_jobs.job_id, "bg_1234")
+        self.assertTrue(a_jobs.cancel)
+
         # login zero-arg interactive
         a_login = parser.parse_args(["login"])
         self.assertIsNone(a_login.key_arg)
@@ -292,6 +313,10 @@ class TestColabHubStandardized(unittest.TestCase):
             "colab_rm",
             "colab_keepalive",
             "colab_stop",
+            "colab_save",
+            "colab_artifacts",
+            "colab_submit",
+            "colab_jobs",
         ):
             self.assertIn(expected, names)
 
