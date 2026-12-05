@@ -45,7 +45,7 @@ TOOLS: list[dict[str, Any]] = [
                 "session_name": {"type": "string", "description": "Tên phiên dễ nhớ (ví dụ: train1)"},
                 "gpu": {"type": "string", "description": "Loại GPU: T4, L4, G4, A100, H100"},
                 "tpu": {"type": "string", "description": "Loại TPU: v5e1, v6e1"},
-                "high_mem": {"type": "boolean", "description": "Bật High-RAM nếu hỗ trợ", "default": False},
+                "high_mem": {"type": "boolean", "description": "Tùy chọn bật High-RAM (mặc định false = Standard RAM để tiết kiệm CU)", "default": False},
                 "wait": {
                     "type": "string",
                     "description": "Thời gian treo chờ cấp máy (mặc định 10m cho A100/H100/G4, 125s cho loại khác; hỗ trợ fast, normal, long, persist hoặc 60s, 5m, 15m)",
@@ -175,7 +175,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "colab_save",
-        "description": "Đẩy trực tiếp file/thư mục (checkpoint nặng, data, .ipynb) từ Colab lên Google Drive 30 TB và trả về link tải công khai.",
+        "description": "Đẩy trực tiếp file/thư mục (checkpoint nặng, data, .ipynb) từ Colab lên Google Drive 60 TB và trả về link tải công khai.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -204,7 +204,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "colab_submit",
-        "description": "Gửi job chạy treo xuyên đêm trên Colab (VPS tự giữ phiên keepalive, tự lưu notebook/log/checkpoint lên Google Drive 30 TB khi xong, tùy chọn auto_stop).",
+        "description": "Gửi job chạy treo xuyên đêm trên Colab (VPS tự giữ phiên keepalive, tự lưu notebook/log/checkpoint lên Google Drive 60 TB khi xong, tùy chọn auto_stop).",
         "inputSchema": {
             "type": "object",
             "properties": {

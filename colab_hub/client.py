@@ -782,7 +782,7 @@ class ColabHubClient:
             "stderr": res.get("stderr") or "",
         }
 
-    # -------------------- Google Drive 30 TB Vault & Overnight Background Jobs --------------------
+    # -------------------- Google Drive 60 TB Vault & Overnight Background Jobs --------------------
 
     def save_to_drive(
         self,
@@ -791,7 +791,7 @@ class ColabHubClient:
         *,
         label: str | None = None,
     ) -> dict[str, Any]:
-        """Upload files/folders directly from Colab to the public 30 TB Google Drive vault and return links."""
+        """Upload files/folders directly from Colab to the public 60 TB Google Drive vault and return links."""
         qref = urllib.parse.quote(session_ref, safe="")
         return self._request_json(
             "POST",

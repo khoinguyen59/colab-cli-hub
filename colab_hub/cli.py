@@ -713,7 +713,7 @@ def cmd_edit(args: argparse.Namespace) -> int:
         return 0
 
 
-# -------------------- 30 TB Google Drive Save & Overnight Background Jobs --------------------
+# -------------------- 60 TB Google Drive Save & Overnight Background Jobs --------------------
 
 
 def cmd_save(args: argparse.Namespace) -> int:
@@ -721,7 +721,7 @@ def cmd_save(args: argparse.Namespace) -> int:
     sess_ref = client.resolve_session(args.session)
     if not args.json:
         print(
-            f"Đang đẩy trực tiếp từ Colab ({sess_ref}) lên Google Drive 30 TB (không qua đĩa VPS)...",
+            f"Đang đẩy trực tiếp từ Colab ({sess_ref}) lên Google Drive 60 TB (không qua đĩa VPS)...",
             file=sys.stderr,
         )
     res = client.save_to_drive(sess_ref, args.paths, label=args.label)
@@ -925,7 +925,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_new.add_argument("-s", "--session", default=None, help="Tên phiên (ví dụ: train1)")
     p_new.add_argument("-g", "--gpu", default=None, help="Loại GPU: T4, L4, G4, A100, H100")
     p_new.add_argument("--tpu", default=None, help="Loại TPU: v5e1, v6e1")
-    p_new.add_argument("--high-mem", action="store_true", help="Yêu cầu High-RAM (nếu hỗ trợ)")
+    p_new.add_argument("--high-mem", action="store_true", help="Tùy chọn bật High-RAM (mặc định tắt = Standard RAM để tiết kiệm CU)")
     p_new.add_argument(
         "--wait",
         default=None,
@@ -975,7 +975,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("-s", "--session", default=None, help="Tên phiên tạm tùy chọn")
     p_run.add_argument("-g", "--gpu", default=None, help="Loại GPU: T4, L4, G4, A100, H100")
     p_run.add_argument("--tpu", default=None, help="Loại TPU: v5e1, v6e1")
-    p_run.add_argument("--high-mem", action="store_true", help="Yêu cầu High-RAM")
+    p_run.add_argument("--high-mem", action="store_true", help="Tùy chọn bật High-RAM (mặc định tắt = Standard RAM)")
     p_run.add_argument("--keep", action="store_true", help="Giữ lại phiên VM sau khi chạy xong thay vì tự tắt")
     p_run.add_argument("-o", "--output", default=None, help="Đường dẫn tải file .ipynb kết quả (khi chạy file .ipynb)")
     p_run.add_argument("--output-image", default=None, help="Đường dẫn lưu ảnh PNG trích xuất từ notebook")
@@ -1033,11 +1033,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_edit.add_argument("remote_path", help="Đường dẫn file trên Colab")
     p_edit.set_defaults(func=cmd_edit)
 
-    # 5. Google Drive 30 TB Vault & Overnight Jobs
+    # 5. Google Drive 60 TB Vault & Overnight Jobs
     p_save = sub.add_parser(
         "save",
         parents=[common],
-        help="Đẩy thẳng file/thư mục (checkpoint, data, .ipynb) từ Colab lên Google Drive 30 TB và trả về link tải",
+        help="Đẩy thẳng file/thư mục (checkpoint, data, .ipynb) từ Colab lên Google Drive 60 TB và trả về link tải",
     )
     p_save.add_argument("-s", "--session", default=None, help="Tên phiên (bỏ trống nếu chỉ có 1 phiên đang chạy)")
     p_save.add_argument("--label", default=None, help="Tên thư mục gợi nhớ trên Google Drive")
@@ -1055,12 +1055,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_sub = sub.add_parser(
         "submit",
         parents=[common],
-        help="Gửi job chạy treo xuyên đêm (tắt máy đi ngủ -> VPS tự giữ phiên, tự lưu kết quả lên Google Drive 30 TB)",
+        help="Gửi job chạy treo xuyên đêm (tắt máy đi ngủ -> VPS tự giữ phiên, tự lưu kết quả lên Google Drive 60 TB)",
     )
     p_sub.add_argument("-s", "--session", default=None, help="Tên phiên Colab (đang chạy hoặc tên mới khi kèm --gpu/--tpu)")
     p_sub.add_argument("-g", "--gpu", default=None, help="Tự tạo phiên GPU mới trước khi chạy (T4, L4, G4, A100, H100)")
     p_sub.add_argument("--tpu", default=None, help="Tự tạo phiên TPU mới trước khi chạy (v5e1, v6e1)")
-    p_sub.add_argument("--high-mem", action="store_true", help="Yêu cầu High-RAM khi tạo phiên mới")
+    p_sub.add_argument("--high-mem", action="store_true", help="Tùy chọn bật High-RAM khi tạo phiên mới (mặc định Standard RAM)")
     p_sub.add_argument("--wait", default=None, help="Thời gian chờ cấp GPU nếu kèm --gpu/--tpu (mặc định 10m cho A100/H100/G4)")
     p_sub.add_argument("-f", "--file", default=None, help="File cục bộ .py, .sh hoặc .ipynb cần chạy xuyên đêm")
     p_sub.add_argument("--remote-file", default=None, help="File .py hoặc .ipynb đã có sẵn trên Colab")
