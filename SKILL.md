@@ -21,13 +21,17 @@ If not logged in, ask the user to run `colab login` in their local terminal and 
 ## Standard GPU Lifecycle
 When only a single session is active, `-s <session>` can be omitted.
 
-### 1. Allocate GPU/TPU
-- `T4` or `L4` for medium jobs (default wait 125s).
+### 1. Allocate GPU/TPU (Standard RAM vs High-RAM)
+- `CPU`, `T4`, or `L4` for light/medium jobs (default wait 125s).
 - `G4` (~96 GB VRAM), `A100`, or `H100` for heavy training (default auto-queue wait is **10 minutes / `600s`**, customizable with `--wait fast|normal|long|persist` or `--wait 5m|15m|30m`).
+- **Standard RAM vs High-RAM (`--high-mem`):**
+  - By default (omitting `--high-mem`), `CPU`, `T4`, `A100`, `G4`, and `H100` launch with **Standard RAM** (lower CU burn).
+  - Add `--high-mem` (supported on `colab new`, `colab run`, and `colab submit`) whenever the workload needs extra system RAM (`CPU`, `T4`, `A100`, `G4`, `H100`).
+  - `L4`, `v5e1`, and `v6e1` only have a single High-RAM shape on Colab by default.
 ```bash
-colab new -s <project-job> --gpu L4 --json
+colab new -s <project-job> --gpu T4 --json
 ```
-For heavy GPU with default 10-minute retry queue:
+With High-RAM when needed:
 ```bash
 colab new -s <project-job> --gpu A100 --high-mem --json
 ```

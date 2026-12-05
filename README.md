@@ -70,12 +70,27 @@ colab status
 colab status -s train1
 ```
 
-### Bật GPU T4 (tiết kiệm CU)
+### Bật CPU thường (Standard RAM - mặc định khi không truyền `--gpu`)
+```bash
+colab new -s cpu1
+```
+
+### Bật CPU High-RAM (`--high-mem`)
+```bash
+colab new -s cpu1 --high-mem
+```
+
+### Bật GPU T4 Standard RAM (tiết kiệm CU nhất)
 ```bash
 colab new -s train1 --gpu T4
 ```
 
-### Bật GPU L4 (24 GB VRAM)
+### Bật GPU T4 High-RAM (`--high-mem`)
+```bash
+colab new -s train1 --gpu T4 --high-mem
+```
+
+### Bật GPU L4 (24 GB VRAM - mặc định sẵn High-RAM)
 ```bash
 colab new -s train1 --gpu L4
 ```
@@ -85,20 +100,35 @@ colab new -s train1 --gpu L4
 colab new -s train1 --gpu G4
 ```
 
-### Bật GPU A100 High-RAM (mặc định treo chờ 10 phút)
+### Bật GPU A100 Standard RAM (mặc định treo chờ 10 phút)
+```bash
+colab new -s train1 --gpu A100
+```
+
+### Bật GPU A100 High-RAM (`--high-mem`)
 ```bash
 colab new -s train1 --gpu A100 --high-mem
 ```
 
-### Bật GPU H100 (mặc định treo chờ 10 phút)
+### Bật GPU H100 Standard RAM (mặc định treo chờ 10 phút)
 ```bash
 colab new -s train1 --gpu H100
 ```
 
-### Bật TPU v5e1
+### Bật GPU H100 High-RAM (`--high-mem`)
+```bash
+colab new -s train1 --gpu H100 --high-mem
+```
+
+### Bật TPU v5e1 (mặc định sẵn High-RAM)
 ```bash
 colab new -s tpu1 --tpu v5e1
 ```
+
+### Tùy chọn RAM thường và High-RAM (`--high-mem`)
+- **Mặc định (không truyền `--high-mem`):** chạy ở chế độ **Standard RAM** (tiết kiệm Compute Units hơn).
+- **Thêm cờ `--high-mem`** (hỗ trợ trên cả `colab new`, `colab run`, `colab submit`): yêu cầu máy **High-RAM** cho `CPU`, `T4`, `A100`, `G4`, `H100` (phù hợp khi load dataset lớn vào RAM hoặc tránh lỗi OOM RAM hệ thống).
+- **Lưu ý:** Riêng `L4`, `v5e1`, `v6e1` trên Google Colab chỉ có sẵn 1 cấu hình High-RAM mặc định (có truyền `--high-mem` hay không đều giống nhau).
 
 ### Tùy chỉnh thời gian treo chờ cấp GPU (`--wait`)
 Mặc định `A100`, `H100`, `G4` tự treo chờ và thử lại tối đa **10 phút (`600s`)**, các loại khác (`CPU`, `T4`, `L4`, `TPU`) chờ mặc định **125 giây**. Bạn có thể chọn bất kỳ thời gian hoặc chế độ nào bằng cờ `--wait`:
