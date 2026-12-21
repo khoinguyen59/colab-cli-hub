@@ -16,7 +16,7 @@ Or check Compute Units details:
 ```bash
 colab usage --json
 ```
-If not logged in, ask the user to run `colab login` in their local terminal and enter their API Key (never ask the user to paste the API key in chat; no Broker URL is needed because it is preconfigured).
+If not logged in, ask the user to run `colab login` in their local terminal and enter their API Key (never ask the user to paste the API key in chat; primary Broker URL `https://nguyentrongkhoi.cv` is preconfigured with automatic failover from v1.4.0+). If an older CLI install hits a TLS/network timeout, upgrade with `pip install --upgrade git+https://github.com/khoinguyen59/colab-cli-hub.git` or set `COLAB_HUB_URL="https://nguyentrongkhoi.cv"`. When probing broker health manually, use `GET /api/health` (not `/health`).
 
 ## Standard GPU Lifecycle
 When only a single session is active, `-s <session>` can be omitted.

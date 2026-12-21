@@ -27,17 +27,19 @@ pip install --upgrade git+https://github.com/khoinguyen59/colab-cli-hub.git
 ```
 
 ### Đăng nhập 1 lần (chỉ cần nhập API Key)
-Gõ lệnh rồi nhấn **Enter**, dán API Key (`ck_live_...`, ẩn ký tự) vào dòng `Nhập API Key:` và nhấn **Enter**:
+Gõ lệnh rồi nhấn **Enter**, dán API Key (`ck_live_...`, ẩn ký tự) vào dòng `Nhập API Key:` và nhấn **Enter** (CLI từ bản `1.4.0` mặc định kết nối qua tên miền chính `https://nguyentrongkhoi.cv` và tự dự phòng sang link dự phòng khi cần):
 ```bash
 colab login
 ```
+
+*(Nếu đang dùng bản cũ hoặc muốn chỉ định rõ máy chủ: `colab login --url https://nguyentrongkhoi.cv`.)*
 
 ### Đăng xuất hoặc đổi API Key
 ```bash
 colab logout
 ```
 
-*(Trong CI/CD tự động, có thể đặt biến môi trường `COLAB_HUB_KEY="ck_live_..."` thay cho `colab login`.)*
+*(Trong CI/CD tự động, có thể đặt biến môi trường `COLAB_HUB_KEY="ck_live_..."` và tùy chọn `COLAB_HUB_URL="https://nguyentrongkhoi.cv"` thay cho `colab login`.)*
 
 ---
 
@@ -229,5 +231,6 @@ colab artifacts
 | `HTTP 503: Không cấp được '<GPU>' lúc này` | Hết slot tạm thời; tăng `--wait 20m` hoặc chuyển sang `L4` / `G4` / `T4`. |
 | `HTTP 413: File quá lớn (> 50 MB)` | Tải trực tiếp vào Colab bằng `gdown`/`hf` ([docs/WORKFLOWS.md](./docs/WORKFLOWS.md)); kéo về dùng `--direct` hoặc `colab save`. |
 | `RemoteDisconnected` sau ~20 phút trên `colab exec` | Proxy đồng bộ ngắt sau mốc 20 phút (`1200s`). Tác vụ `> 15 phút` hãy dùng `colab submit` (Mục 5) hoặc `nohup` ([docs/WORKFLOWS.md](./docs/WORKFLOWS.md)). |
+| `Timeout TLS` / `Không kết nối được tới Broker` | Chạy `pip install --upgrade git+https://github.com/khoinguyen59/colab-cli-hub.git` và `colab login --url https://nguyentrongkhoi.cv` (hoặc đặt `COLAB_HUB_URL="https://nguyentrongkhoi.cv"`). Endpoint kiểm tra trạng thái dịch vụ là `GET /api/health`. |
 
 **Bảo mật:** Không bao giờ commit `~/.colab-hub/config.json` hoặc chia sẻ `ck_live_...`. Mỗi API Key được cách ly hoàn toàn phiên chạy và thư mục kết quả.

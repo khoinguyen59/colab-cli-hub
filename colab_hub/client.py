@@ -16,7 +16,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-DEFAULT_BROKER_URL = "https://colab-hub.tailc686ef.ts.net"
+DEFAULT_BROKER_URL = "https://nguyentrongkhoi.cv"
+LEGACY_BROKER_URL = "https://colab-hub.tailc686ef.ts.net"
+FALLBACK_BROKER_URLS: tuple[str, ...] = (
+    DEFAULT_BROKER_URL,
+    LEGACY_BROKER_URL,
+)
 CONFIG_DIR = Path.home() / ".colab-hub"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MAX_INLINE_BYTES = 50 * 1024 * 1024  # 50 MB via Broker proxy
@@ -165,12 +170,9 @@ class ColabHubClient:
 
     def __init__(self, base_url: str | None = None, api_key: str | None = None) -> None:
         saved = load_saved_config()
-        resolved_url = (
-            base_url
-            or os.environ.get("COLAB_HUB_URL")
-            or saved.get("url")
-            or DEFAULT_BROKER_URL
-        ).strip().rstrip("/")
+        explicit_url = (base_url or os.environ.get("COLAB_HUB_URL") or "").strip().rstrip("/")
+        saved_url = (saved.get("url") or "").strip().rstrip("/")
+        resolved_url = explicit_url or saved_url or DEFAULT_BROKER_URL
         resolved_key = (api_key or os.environ.get("COLAB_HUB_KEY") or saved.get("key") or "").strip()
 
         if not resolved_key:
@@ -178,18 +180,99 @@ class ColabHubClient:
                 "Chưa đăng nhập. Hãy chạy lệnh `colab login` rồi nhập API Key (hoặc đặt biến môi trường COLAB_HUB_KEY)."
             )
         self.base_url = resolved_url
+        self._candidate_urls = self._build_candidate_urls(resolved_url)
         self.api_key = resolved_key
         self._ssl_ctx = _build_ssl_context()
+
+    @staticmethod
+    def _build_candidate_urls(primary_url: str) -> list[str]:
+        candidates: list[str] = [primary_url]
+        env_fallbacks = [
+            u.strip().rstrip("/")
+            for u in (os.environ.get("COLAB_HUB_FALLBACK_URL") or "").split(",")
+            if u.strip()
+        ]
+        for fb in env_fallbacks:
+            if fb not in candidates:
+                candidates.append(fb)
+        if primary_url in FALLBACK_BROKER_URLS:
+            for fb in FALLBACK_BROKER_URLS:
+                if fb not in candidates:
+                    candidates.append(fb)
+        return candidates
 
     def _headers(self, content_type: str | None = "application/json") -> dict[str, str]:
         hdr = {
             "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
-            "User-Agent": "colab-cli-hub/1.3.0",
+            "User-Agent": "colab-cli-hub/1.4.0",
         }
         if content_type:
             hdr["Content-Type"] = content_type
         return hdr
+
+    @staticmethod
+    def _is_gateway_http_error(exc: urllib.error.HTTPError, err_body: str) -> bool:
+        if exc.code not in (502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530):
+            return False
+        try:
+            parsed = json.loads(err_body)
+            if isinstance(parsed, dict) and "detail" in parsed:
+                return False
+        except Exception:
+            pass
+        return True
+
+    def _open_with_failover(
+        self,
+        method: str,
+        path: str,
+        data: bytes | None = None,
+        *,
+        content_type: str | None = None,
+        timeout: int = 120,
+    ) -> bytes:
+        ordered = [self.base_url] + [u for u in self._candidate_urls if u != self.base_url]
+        last_network_err: tuple[str, str] | None = None
+        for idx, cand_url in enumerate(ordered):
+            has_next = idx + 1 < len(ordered)
+            req = urllib.request.Request(
+                f"{cand_url}{path}",
+                data=data,
+                headers=self._headers(content_type),
+                method=method,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_ctx) as resp:
+                    raw = resp.read()
+                if cand_url != self.base_url:
+                    self.base_url = cand_url
+                return raw
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                if has_next and self._is_gateway_http_error(exc, err_body):
+                    last_network_err = (cand_url, f"HTTP {exc.code}")
+                    continue
+                detail = err_body[:400]
+                try:
+                    parsed = json.loads(err_body)
+                    if isinstance(parsed, dict) and parsed.get("detail"):
+                        detail = str(parsed["detail"])
+                except Exception:
+                    pass
+                raise ColabHubError(f"HTTP {exc.code}: {detail}", status_code=exc.code) from exc
+            except urllib.error.URLError as exc:
+                last_network_err = (cand_url, str(exc.reason))
+                if has_next:
+                    continue
+                raise ColabHubError(f"Không kết nối được tới Broker ({cand_url}): {exc.reason}") from exc
+            except (TimeoutError, ssl.SSLError, ConnectionResetError) as exc:
+                last_network_err = (cand_url, str(exc))
+                if has_next:
+                    continue
+                raise ColabHubError(f"Không kết nối được tới Broker ({cand_url}): {exc}") from exc
+        failed_url, failed_reason = last_network_err or (self.base_url, "unknown error")
+        raise ColabHubError(f"Không kết nối được tới Broker ({failed_url}): {failed_reason}")
 
     def _request_json(
         self,
@@ -199,30 +282,16 @@ class ColabHubClient:
         *,
         timeout: int = 120,
     ) -> dict[str, Any]:
-        url = f"{self.base_url}{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(
-            url,
+        raw_bytes = self._open_with_failover(
+            method,
+            path,
             data=data,
-            headers=self._headers("application/json" if data is not None else None),
-            method=method,
+            content_type="application/json" if data is not None else None,
+            timeout=timeout,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_ctx) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw.strip() else {}
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            detail = err_body[:400]
-            try:
-                parsed = json.loads(err_body)
-                if isinstance(parsed, dict) and parsed.get("detail"):
-                    detail = str(parsed["detail"])
-            except Exception:
-                pass
-            raise ColabHubError(f"HTTP {exc.code}: {detail}", status_code=exc.code) from exc
-        except urllib.error.URLError as exc:
-            raise ColabHubError(f"Không kết nối được tới Broker ({self.base_url}): {exc.reason}") from exc
+        raw = raw_bytes.decode("utf-8", errors="replace")
+        return json.loads(raw) if raw.strip() else {}
 
     # -------------------- Core Session & Account Methods --------------------
 
@@ -396,21 +465,12 @@ class ColabHubClient:
     ) -> dict[str, Any]:
         qref = urllib.parse.quote(session_ref, safe="")
         qs = urllib.parse.urlencode({"remote_path": remote_path})
-        url = f"{self.base_url}/v1/sessions/{qref}/pull?{qs}"
-        req = urllib.request.Request(url, headers=self._headers(None), method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=180, context=self._ssl_ctx) as resp:
-                raw = resp.read()
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            detail = err_body[:400]
-            try:
-                parsed = json.loads(err_body)
-                if isinstance(parsed, dict) and parsed.get("detail"):
-                    detail = str(parsed["detail"])
-            except Exception:
-                pass
-            raise ColabHubError(f"HTTP {exc.code}: {detail}", status_code=exc.code) from exc
+        raw = self._open_with_failover(
+            "GET",
+            f"/v1/sessions/{qref}/pull?{qs}",
+            content_type=None,
+            timeout=180,
+        )
 
         target = Path(local_path) if local_path else Path(os.path.basename(remote_path.rstrip("/")) or "download.bin")
         if target.is_dir():
@@ -444,7 +504,7 @@ class ColabHubClient:
             target = target / fname
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.3.0"}, method="GET")
+        req = urllib.request.Request(dl_url, headers={"User-Agent": "colab-cli-hub/1.4.0"}, method="GET")
         downloaded = 0
         last_exc: Exception | None = None
         for attempt in range(4):

@@ -116,7 +116,7 @@ def cmd_login(args: argparse.Namespace) -> int:
 
     client = ColabHubClient(base_url=url, api_key=key)
     info = client.me()
-    cfg_path = save_config(key, url=url)
+    cfg_path = save_config(key, url=client.base_url)
     if args.json:
         _print_json({"ok": True, "config_file": str(cfg_path), **info})
         return 0

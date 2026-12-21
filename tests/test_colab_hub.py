@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -13,6 +14,8 @@ from colab_hub.cli import build_parser, main as cli_main
 from colab_hub.client import (
     ColabHubClient,
     ColabHubError,
+    DEFAULT_BROKER_URL,
+    LEGACY_BROKER_URL,
     _MARKER_BEGIN,
     _MARKER_END,
     default_wait_seconds,
@@ -324,6 +327,65 @@ class TestColabHubStandardized(unittest.TestCase):
         with patch("colab_hub.client.load_saved_config", return_value={}), patch.dict("os.environ", {}, clear=True):
             with self.assertRaises(ColabHubError):
                 ColabHubClient()
+
+    def test_default_url_and_automatic_failover(self) -> None:
+        self.assertEqual(DEFAULT_BROKER_URL, "https://nguyentrongkhoi.cv")
+
+        # Default client includes backup fallback URL
+        with patch("colab_hub.client.load_saved_config", return_value={"key": "ck_test"}), patch.dict(
+            "os.environ", {}, clear=True
+        ):
+            client = ColabHubClient()
+        self.assertEqual(client.base_url, DEFAULT_BROKER_URL)
+        self.assertEqual(client._candidate_urls, [DEFAULT_BROKER_URL, LEGACY_BROKER_URL])
+
+        # Legacy saved URL fails over automatically to primary domain on TLS/network timeout
+        client_legacy = ColabHubClient(base_url=LEGACY_BROKER_URL, api_key="ck_test")
+        seen_urls: list[str] = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self) -> bytes:
+                return b'{"ok": true, "key": {"name": "demo"}}'
+
+        def _fake_urlopen(req, **_kwargs):
+            seen_urls.append(req.full_url)
+            if req.full_url.startswith(LEGACY_BROKER_URL):
+                raise urllib.error.URLError("TLS handshake timed out")
+            return _FakeResp()
+
+        with patch("colab_hub.client.urllib.request.urlopen", side_effect=_fake_urlopen):
+            info = client_legacy.me()
+        self.assertTrue(info["ok"])
+        self.assertEqual(client_legacy.base_url, DEFAULT_BROKER_URL)
+        self.assertEqual(
+            seen_urls,
+            [f"{LEGACY_BROKER_URL}/v1/me", f"{DEFAULT_BROKER_URL}/v1/me"],
+        )
+
+        # FastAPI JSON 503 (GPU capacity) must NOT spuriously fail over
+        client_api503 = ColabHubClient(base_url=DEFAULT_BROKER_URL, api_key="ck_test")
+        err_503 = urllib.error.HTTPError(
+            f"{DEFAULT_BROKER_URL}/v1/sessions",
+            503,
+            "Service Unavailable",
+            hdrs={},
+            fp=io.BytesIO(b'{"detail": "No H100 slot"}'),
+        )
+        with patch("colab_hub.client.urllib.request.urlopen", side_effect=err_503) as m_open:
+            with self.assertRaises(ColabHubError) as ctx:
+                client_api503._request_json("POST", "/v1/sessions", {})
+            self.assertEqual(ctx.exception.status_code, 503)
+            self.assertEqual(m_open.call_count, 1)
+
+        # Custom private URL must NOT fail over to public hub URLs
+        client_custom = ColabHubClient(base_url="https://example.invalid", api_key="ck_test")
+        self.assertEqual(client_custom._candidate_urls, ["https://example.invalid"])
 
     def test_mcp_tool_call_dispatch(self) -> None:
         fake_me = {"ok": True, "key": {"name": "demo", "cu_used": 1.25}, "sessions": []}
